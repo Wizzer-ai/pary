@@ -69,6 +69,7 @@
 
         <div class="schedule-footer">
           <button class="btn btn-primary btn-block" id="addClassBtn" type="button" hidden>＋ Добавить пару</button>
+          <button class="btn btn-ai btn-block" id="aiAssistantBtn" type="button">🤖 ИИ-помощник: разобрать файл или изменить</button>
           <button class="btn btn-outline btn-block" id="shareBtn" type="button">🔗 Поделиться расписанием (ссылка / QR)</button>
         </div>
       </section>
@@ -380,6 +381,54 @@
     </div>
   </dialog>
 
+  <!-- ================= ДИАЛОГ: ИИ-ПОМОЩНИК ================= -->
+  <dialog id="aiDialog" class="sheet sheet-wide ai-sheet">
+    <div class="sheet-head">
+      <h2>🤖 ИИ-помощник</h2>
+      <button type="button" class="icon-btn" data-close-dialog="aiDialog" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="sheet-body ai-body">
+      <p class="ai-status warn" id="aiStatus">Сначала укажите API-ключ Gemini: Настройки → ИИ-помощник.</p>
+      <button type="button" class="btn btn-outline btn-block" id="aiGoSettingsBtn">⚙️ Указать ключ в настройках</button>
+      <div class="ai-chat" id="aiChat" aria-live="polite"></div>
+      <div class="ai-file-chip" id="aiFileChip" hidden>
+        <span id="aiFileName"></span>
+        <button type="button" class="icon-btn sm" id="aiFileRemoveBtn" aria-label="Убрать файл">✕</button>
+      </div>
+      <div class="ai-quick">
+        <button type="button" class="chip-btn" id="aiQuickParse">📄 Разобрать файл</button>
+        <button type="button" class="chip-btn" id="aiQuickCheck">🔍 Проверить расписание</button>
+        <button type="button" class="chip-btn" id="aiQuickClean">🧹 Убрать дубли</button>
+      </div>
+      <label class="field">
+        <span>Что сделать?</span>
+        <textarea id="aiPrompt" rows="3" placeholder="Например: разбери расписание из файла для группы 1-23 ОГР. Или: перенеси пару по физике со среды на четверг."></textarea>
+      </label>
+      <div class="ai-actions">
+        <button type="button" class="btn btn-outline" id="aiAttachBtn">📎 Прикрепить файл</button>
+        <button type="button" class="btn btn-primary" id="aiSendBtn">✨ Отправить</button>
+      </div>
+      <p class="muted small">PDF, фото, скриншоты, JSON, TXT, CSV — до 14 МБ. Файл и расписание уходят в Google Gemini; ключ хранится только на этом устройстве.</p>
+
+      <div class="ai-result" id="aiResult" hidden>
+        <div class="ai-result-head">
+          <strong id="aiResultTitle">Готово</strong>
+          <span class="muted small" id="aiResultDiff"></span>
+        </div>
+        <div id="aiResultText" class="ai-result-text"></div>
+        <div id="aiChangeList" class="ai-change-list"></div>
+        <label class="check-row" id="aiNewScheduleRow">
+          <input type="checkbox" id="aiNewSchedule">
+          <span>Сохранить как новое расписание (не менять текущее)</span>
+        </label>
+        <div class="ai-actions">
+          <button type="button" class="btn btn-ghost" id="aiDiscardBtn">Отменить</button>
+          <button type="button" class="btn btn-primary" id="aiApplyBtn">✅ Применить</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- ================= ДИАЛОГ: НАСТРОЙКИ ================= -->
   <dialog id="settingsDialog" class="sheet sheet-wide">
     <div class="sheet-head">
@@ -502,6 +551,31 @@
         </div>
       </section>
 
+      <section class="settings-section" id="aiSettingsSection">
+        <h3>ИИ-помощник (Gemini)</h3>
+        <p class="muted small">Скиньте PDF, фото или текст расписания — помощник разберёт его и заполнит пары. Можно и просто написать: «убери пару по физике в среду» или «перенеси лабу на четверг».</p>
+        <label class="field">
+          <span>API-ключ Google AI Studio</span>
+          <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
+        </label>
+        <div class="ai-key-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="aiSaveKeyBtn">💾 Сохранить ключ</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="aiClearKeyBtn">Удалить</button>
+          <a class="btn btn-outline btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Получить ключ</a>
+        </div>
+        <label class="field">
+          <span>Модель</span>
+          <select id="aiModelSelect">
+            <option value="gemini-2.5-flash">gemini-2.5-flash — быстро и бесплатно (рекомендую)</option>
+            <option value="gemini-2.5-pro">gemini-2.5-pro — точнее, медленнее</option>
+            <option value="gemini-2.0-flash">gemini-2.0-flash — если 2.5 недоступна</option>
+          </select>
+        </label>
+        <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
+        <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
+        <p class="muted small">Ключ хранится только на этом устройстве и не попадает в экспорт. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
+      </section>
+
       <section class="settings-section">
         <h3>Данные</h3>
         <p class="muted small">Экспорт и шаринг содержат только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
@@ -517,6 +591,7 @@
 
   <datalist id="teacherNames"></datalist>
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
+  <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
   <script src="vendor/qrcode.js" defer></script>
   <script src="preset.js" defer></script>
