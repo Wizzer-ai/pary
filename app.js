@@ -1,0 +1,2044 @@
+/* ============================================================
+   Пары — расписание студента
+   Чистый JS + localStorage + PWA, без сервера.
+   ============================================================ */
+(() => {
+  'use strict';
+
+  // QR-библиотека: включаем UTF-8, если доступно
+  if (typeof qrcode === 'function' && qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs['UTF-8']) {
+    qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
+  }
+
+  const STORAGE_KEY = 'pary.state.v1';
+  const FIRED_KEY = 'pary.fired.v1';
+  const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const DAY_FULL = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+
+  // ---------------- Утилиты ----------------
+  const $ = (id) => document.getElementById(id);
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const clampInt = (v, min, max, fallback) => {
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
+  };
+  const esc = (value) => String(value == null ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const cap = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+
+  function toISODate(d) {
+    return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  }
+  function parseISODate(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  function addDays(date, days) {
+    const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    d.setDate(d.getDate() + days);
+    return d;
+  }
+  function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+  function dayIndex(d) { return (d.getDay() + 6) % 7; } // 0 = Пн ... 6 = Вс
+  function timeToMin(t) {
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || ''));
+    if (!m) return null;
+    const h = Number(m[1]), mm = Number(m[2]);
+    if (h < 0 || h > 23 || mm < 0 || mm > 59) return null;
+    return h * 60 + mm;
+  }
+  function fmtShortDate(iso) {
+    const d = parseISODate(iso);
+    return d ? d.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }).replace(/\.$/, '') : iso;
+  }
+  function plural(n, forms) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return forms[2];
+    if (b > 1 && b < 5) return forms[1];
+    if (b === 1) return forms[0];
+    return forms[2];
+  }
+  function shortName(name) {
+    const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (parts.length <= 1) return parts[0] || '';
+    return parts[0] + ' ' + parts.slice(1).map((p) => p.charAt(0).toUpperCase() + '.').join(' ');
+  }
+
+  // ---------------- Состояние ----------------
+  function defaultNotifications() {
+    return {
+      enabled: true,
+      sound: true,
+      morning: { enabled: true, time: '07:50', days: [0, 1, 2, 3, 4, 5] },
+      after4: { enabled: true, days: [0, 1, 2, 3, 4, 5], fallbackEnabled: false, fallbackTime: '14:00' },
+      beforeClass: { enabled: true, minutes: 10, days: [0, 1, 2, 3, 4, 5] },
+      beforePresence: { enabled: false, minutes: 15, days: [0, 1, 2, 3, 4, 5] }
+    };
+  }
+  function newSchedule(name) {
+    return { id: uid(), name: name || 'Моё расписание', classes: [] };
+  }
+  function presetData() {
+    const p = window.PARY_PRESET;
+    return p && Array.isArray(p.classes) ? p : null;
+  }
+  function presetVersion() {
+    const p = presetData();
+    return p ? (Number(p.presetVersion) || 1) : 0;
+  }
+  function defaultState() {
+    const preset = presetData();
+    if (preset) {
+      const s = {
+        id: uid(),
+        name: String(preset.scheduleName || 'Моё расписание').trim() || 'Моё расписание',
+        classes: preset.classes.map((c) => normalizeClass(c))
+      };
+      const teachers = (Array.isArray(preset.teachers) ? preset.teachers : [])
+        .map((t) => normalizeTeacher(typeof t === 'string' ? { name: t } : t))
+        .filter((t) => t.name);
+      return {
+        version: 1,
+        preset: presetVersion(),
+        activeScheduleId: s.id,
+        schedules: [s],
+        debts: [],
+        teachers,
+        parity: 'even',
+        music: { enabled: true },
+        notifications: defaultNotifications()
+      };
+    }
+    const s = newSchedule('Моё расписание');
+    return {
+      version: 1,
+      preset: 0,
+      activeScheduleId: s.id,
+      schedules: [s],
+      debts: [],
+      teachers: [],
+      parity: 'even',
+      music: { enabled: true },
+      notifications: defaultNotifications()
+    };
+  }
+  // Старое стартовое состояние (пустое расписание и/или демо-пример) заменяем
+  // на моё расписание из preset.js, не трогая данные, введённые пользователем.
+  function isOldStarterState(raw) {
+    if (!raw || typeof raw !== 'object') return false;
+    const preset = presetData();
+    if (!preset) return false;
+    if (raw.preset === presetVersion()) return false;
+    const demoNames = new Set([
+      'Иванов Иван Иванович', 'Петрова Анна Сергеевна', 'Сидоров Павел Олегович',
+      'Смирнова Елена Викторовна', 'Орлов Дмитрий Сергеевич'
+    ].map(norm));
+    const schedules = Array.isArray(raw.schedules) ? raw.schedules : [];
+    const onlyStarterSchedules = schedules.length > 0 && schedules.every((s) => {
+      const name = String(s && s.name || '').trim();
+      const classes = Array.isArray(s && s.classes) ? s.classes : [];
+      return (name === 'Моё расписание' && classes.length === 0) || name === 'Пример расписания';
+    });
+    const noDebts = !Array.isArray(raw.debts) || raw.debts.length === 0;
+    const onlyDemoTeachers = !Array.isArray(raw.teachers) ||
+      raw.teachers.every((t) => demoNames.has(norm(t && t.name)));
+    return onlyStarterSchedules && noDebts && onlyDemoTeachers;
+  }
+  function normalizeClass(c) {
+    return {
+      id: c && c.id ? String(c.id) : uid(),
+      subject: String(c && c.subject || '').trim() || 'Без названия',
+      day: clampInt(c && c.day, 0, 6, 0),
+      start: /^\d{2}:\d{2}$/.test(c && c.start) ? c.start : '09:00',
+      end: /^\d{2}:\d{2}$/.test(c && c.end) ? c.end : '10:30',
+      room: String(c && c.room || '').trim(),
+      teacher: String(c && c.teacher || '').trim(),
+      parity: ['all', 'even', 'odd'].includes(c && c.parity) ? c.parity : 'all'
+    };
+  }
+  function normalizePresence(p) {
+    return {
+      id: p && p.id ? String(p.id) : uid(),
+      date: String(p && p.date || ''),
+      start: /^\d{2}:\d{2}$/.test(p && p.start) ? p.start : '',
+      end: /^\d{2}:\d{2}$/.test(p && p.end) ? p.end : ''
+    };
+  }
+  function normalizeTeacher(t) {
+    return {
+      id: t && t.id ? String(t.id) : uid(),
+      name: String(t && t.name || '').trim(),
+      room: String(t && t.room || '').trim(),
+      phone: String(t && t.phone || '').trim(),
+      note: String(t && t.note || '').trim(),
+      presence: Array.isArray(t && t.presence) ? t.presence.map(normalizePresence).filter((p) => p.date) : []
+    };
+  }
+  function normalizeDebt(d) {
+    return {
+      id: d && d.id ? String(d.id) : uid(),
+      subject: String(d && d.subject || '').trim() || 'Без названия',
+      teacher: String(d && d.teacher || '').trim(),
+      what: String(d && d.what || '').trim(),
+      deadline: String(d && d.deadline || ''),
+      note: String(d && d.note || '').trim(),
+      status: d && d.status === 'done' ? 'done' : 'open'
+    };
+  }
+  function normalizeState(raw) {
+    const base = defaultState();
+    if (!raw || typeof raw !== 'object') return base;
+    const st = {
+      version: 1,
+      preset: Number(raw.preset) || 0,
+      activeScheduleId: raw.activeScheduleId || null,
+      schedules: Array.isArray(raw.schedules) && raw.schedules.length
+        ? raw.schedules.map((s) => ({
+            id: s && s.id ? String(s.id) : uid(),
+            name: String(s && s.name || '').trim() || 'Расписание',
+            classes: Array.isArray(s && s.classes) ? s.classes.map(normalizeClass) : []
+          }))
+        : base.schedules,
+      debts: Array.isArray(raw.debts) ? raw.debts.map(normalizeDebt) : [],
+      teachers: Array.isArray(raw.teachers) ? raw.teachers.map(normalizeTeacher).filter((t) => t.name) : [],
+      parity: raw.parity === 'odd' ? 'odd' : 'even',
+      music: {
+        enabled: raw.music && typeof raw.music === 'object' ? raw.music.enabled !== false : true
+      },
+      notifications: defaultNotifications()
+    };
+    if (!st.schedules.some((s) => s.id === st.activeScheduleId)) {
+      st.activeScheduleId = st.schedules[0].id;
+    }
+    const rn = raw.notifications && typeof raw.notifications === 'object' ? raw.notifications : {};
+    const defN = defaultNotifications();
+    const mergeDays = (days, fallback) => Array.isArray(days)
+      ? [...new Set(days.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort((a, b) => a - b)
+      : fallback;
+    st.notifications.enabled = rn.enabled !== false;
+    st.notifications.sound = rn.sound !== false;
+    st.notifications.morning = {
+      enabled: !rn.morning || rn.morning.enabled !== false,
+      time: rn.morning && /^\d{2}:\d{2}$/.test(rn.morning.time) ? rn.morning.time : defN.morning.time,
+      days: mergeDays(rn.morning && rn.morning.days, defN.morning.days)
+    };
+    st.notifications.after4 = {
+      enabled: !rn.after4 || rn.after4.enabled !== false,
+      days: mergeDays(rn.after4 && rn.after4.days, defN.after4.days),
+      fallbackEnabled: !!(rn.after4 && rn.after4.fallbackEnabled),
+      fallbackTime: rn.after4 && /^\d{2}:\d{2}$/.test(rn.after4.fallbackTime) ? rn.after4.fallbackTime : defN.after4.fallbackTime
+    };
+    st.notifications.beforeClass = {
+      enabled: !rn.beforeClass || rn.beforeClass.enabled !== false,
+      minutes: clampInt(rn.beforeClass && rn.beforeClass.minutes, 1, 180, defN.beforeClass.minutes),
+      days: mergeDays(rn.beforeClass && rn.beforeClass.days, defN.beforeClass.days)
+    };
+    st.notifications.beforePresence = {
+      enabled: !!(rn.beforePresence && rn.beforePresence.enabled),
+      minutes: clampInt(rn.beforePresence && rn.beforePresence.minutes, 1, 180, defN.beforePresence.minutes),
+      days: mergeDays(rn.beforePresence && rn.beforePresence.days, defN.beforePresence.days)
+    };
+    return st;
+  }
+
+  let state;
+  let storageOk = true;
+  try {
+    const rawStr = localStorage.getItem(STORAGE_KEY);
+    const raw = rawStr ? JSON.parse(rawStr) : null;
+    if (isOldStarterState(raw)) {
+      state = defaultState();
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    } else {
+      state = normalizeState(raw);
+    }
+  } catch (e) {
+    storageOk = false;
+    state = defaultState();
+  }
+
+  // Миграция пресета v2 → v3: пара «(лаб)» во вторник 13:00 существует
+  // только в нечётную неделю. Правим только её, ручные изменения не трогаем.
+  if (state && state.preset > 0 && state.preset < presetVersion()) {
+    let migrated = false;
+    for (const s of state.schedules || []) {
+      for (const c of s.classes || []) {
+        if (c.day === 1 && c.start === '13:00' && c.parity === 'all' && /\(лаб\)/i.test(c.subject)) {
+          c.parity = 'odd';
+          migrated = true;
+        }
+      }
+    }
+    state.preset = presetVersion();
+    if (migrated) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
+    }
+  }
+
+  function saveState() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      storageOk = true;
+    } catch (e) {
+      if (storageOk) {
+        storageOk = false;
+        showToast('Не удалось сохранить данные в браузере');
+      }
+    }
+  }
+
+  function activeSchedule() {
+    return state.schedules.find((s) => s.id === state.activeScheduleId) || state.schedules[0];
+  }
+
+  // ---------------- UI-хелперы ----------------
+  let toastTimer = null, bannerTimer = null;
+  function showToast(message) {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    requestAnimationFrame(() => el.classList.add('show'));
+    toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      setTimeout(() => { el.hidden = true; }, 220);
+    }, 2600);
+  }
+
+  function openDialog(dlg) {
+    if (!dlg) return;
+    if (typeof dlg.showModal === 'function') {
+      if (!dlg.open) dlg.showModal();
+    } else if (!dlg.open) {
+      dlg.open = true;
+    }
+  }
+  function closeDialog(dlg) {
+    if (!dlg) return;
+    if (typeof dlg.close === 'function' && dlg.open) dlg.close();
+    else dlg.open = false;
+  }
+
+  // ---------------- Навигация ----------------
+  let selectedDay = dayIndex(new Date());
+  let lastToday = toISODate(new Date());
+  let currentTab = 'schedule';
+
+  function switchTab(tab) {
+    currentTab = tab;
+    document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.dataset.tab !== tab; });
+    document.querySelectorAll('.nav-btn').forEach((b) => {
+      const on = b.dataset.nav === tab;
+      b.classList.toggle('is-active', on);
+      if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll('.nav-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab(btn.dataset.nav));
+  });
+
+  // ---------------- Заголовок и чётность ----------------
+  function updateHeader() {
+    const now = new Date();
+    const text = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
+    $('todayLabel').textContent = cap(text);
+    document.querySelectorAll('.parity-btn').forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.parity === state.parity);
+    });
+  }
+  document.querySelectorAll('.parity-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.parity = btn.dataset.parity === 'odd' ? 'odd' : 'even';
+      saveState();
+      updateHeader();
+      renderSchedule();
+      renderDebts();
+    });
+  });
+
+  function parityMatches(c) {
+    return c.parity === 'all' || c.parity === state.parity;
+  }
+  function classesForDay(day, useParity) {
+    const sched = activeSchedule();
+    return (sched.classes || [])
+      .filter((c) => c.day === day && (!useParity || parityMatches(c)))
+      .sort((a, b) => (timeToMin(a.start) || 0) - (timeToMin(b.start) || 0) || (timeToMin(a.end) || 0) - (timeToMin(b.end) || 0));
+  }
+
+  // ---------------- Рендер: расписание ----------------
+  function renderScheduleSelect() {
+    const sel = $('scheduleSelect');
+    sel.innerHTML = state.schedules.map((s) =>
+      `<option value="${esc(s.id)}"${s.id === state.activeScheduleId ? ' selected' : ''}>${esc(s.name)}</option>`
+    ).join('');
+  }
+
+  function renderWeekdays() {
+    const today = new Date();
+    const todayIdx = dayIndex(today);
+    const monday = addDays(today, -todayIdx);
+    const strip = $('weekdayStrip');
+    strip.innerHTML = Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(monday, i);
+      const has = (activeSchedule().classes || []).some((c) => c.day === i && parityMatches(c));
+      const cls = [
+        'weekday-btn',
+        i === selectedDay ? 'is-selected' : '',
+        i === todayIdx ? 'is-today' : '',
+        has ? 'has-classes' : ''
+      ].filter(Boolean).join(' ');
+      return `<button type="button" class="${cls}" data-day="${i}" role="tab" aria-selected="${i === selectedDay}">
+        <span class="weekday-short">${DAY_SHORT[i]}</span>
+        <span class="weekday-num">${d.getDate()}</span>
+        <span class="weekday-dot" aria-hidden="true"></span>
+      </button>`;
+    }).join('');
+    strip.querySelectorAll('.weekday-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedDay = Number(btn.dataset.day);
+        renderSchedule();
+      });
+    });
+  }
+
+  function classStatus(c, isToday, nowMin) {
+    if (!isToday) return { cls: '', chip: '' };
+    const s = timeToMin(c.start), e = timeToMin(c.end);
+    if (s == null || e == null) return { cls: '', chip: '' };
+    if (nowMin >= s && nowMin < e) return { cls: 'is-now', chip: 'Сейчас идёт' };
+    if (nowMin >= e) return { cls: 'is-past', chip: 'Завершена' };
+    return { cls: '', chip: '' };
+  }
+
+  function renderSchedule() {
+    renderScheduleSelect();
+    renderWeekdays();
+
+    const today = new Date();
+    const todayIdx = dayIndex(today);
+    const nowMin = today.getHours() * 60 + today.getMinutes();
+    const selDate = addDays(today, selectedDay - todayIdx);
+    const isToday = selectedDay === todayIdx;
+
+    $('dayHeading').textContent = isToday ? 'Сегодня' : cap(DAY_FULL[selectedDay]);
+    $('daySub').textContent = selDate.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+    const badge = $('dayParityBadge');
+    badge.textContent = state.parity === 'even' ? 'Чётная неделя' : 'Нечётная неделя';
+    badge.className = 'pill ' + (state.parity === 'even' ? 'pill-success' : 'pill-warning pill-blink');
+
+    const items = classesForDay(selectedDay, true);
+    const list = $('classList');
+    const empty = $('classEmpty');
+    const addBtn = $('addClassBtn');
+
+    // есть ли пары в этот день вообще (для другого типа чётности)
+    const allDayItems = classesForDay(selectedDay, false);
+
+    let nextMarked = false;
+    list.innerHTML = items.map((c) => {
+      const st = classStatus(c, isToday, nowMin);
+      let chipHtml = '';
+      if (st.chip) {
+        chipHtml = `<span class="status-chip ${st.cls === 'is-past' ? 'done' : ''}">${esc(st.chip)}</span>`;
+      } else if (isToday && !st.cls) {
+        const s = timeToMin(c.start);
+        if (!nextMarked && s != null && s > nowMin) {
+          nextMarked = true;
+          const diff = s - nowMin;
+          chipHtml = `<span class="status-chip">Через ${diff} мин</span>`;
+        }
+      }
+      const badges = [];
+      if (c.parity === 'even') badges.push('<span class="pill pill-success">Только чётная неделя</span>');
+      if (c.parity === 'odd') badges.push('<span class="pill pill-warning pill-blink">Только нечётная неделя</span>');
+      const meta = [];
+      if (c.room) meta.push(`<span>Каб. ${esc(c.room)}</span>`);
+      if (c.teacher) meta.push(`<span class="meta-text">${esc(c.teacher)}</span>`);
+      return `<article class="class-card ${st.cls} ${c.parity === 'even' ? 'is-even' : c.parity === 'odd' ? 'is-odd' : ''}" data-id="${esc(c.id)}">
+        <div class="class-time">
+          <span class="start">${esc(c.start)}</span>
+          <span class="end">до ${esc(c.end)}</span>
+        </div>
+        <div class="class-main">
+          <div class="class-title-line">
+            <div class="class-title">${esc(c.subject)}</div>
+            ${chipHtml}
+          </div>
+          ${meta.length ? `<div class="class-meta">${meta.join('')}</div>` : ''}
+          ${badges.length ? `<div class="class-badges">${badges.join('')}</div>` : ''}
+          <div class="card-actions">
+            <button type="button" class="icon-btn sm" data-action="edit-class" data-id="${esc(c.id)}" aria-label="Редактировать пару" title="Редактировать">✏️</button>
+            <button type="button" class="icon-btn sm danger" data-action="delete-class" data-id="${esc(c.id)}" aria-label="Удалить пару" title="Удалить">🗑</button>
+          </div>
+        </div>
+      </article>`;
+    }).join('');
+
+    const hasItems = items.length > 0;
+    list.hidden = !hasItems;
+    empty.hidden = hasItems;
+    addBtn.hidden = !hasItems;
+    const demoBtn = $('loadDemoBtn');
+    const scheduleHasClasses = (activeSchedule().classes || []).length > 0;
+    if (demoBtn) demoBtn.hidden = scheduleHasClasses;
+    if (!hasItems) {
+      const h3 = empty.querySelector('h3');
+      const p = empty.querySelector('p');
+      if (allDayItems.length > 0) {
+        h3.textContent = 'В эту неделю пар нет';
+        p.textContent = 'На этот день есть пары, но они относятся к другой чётности недели. Переключите неделю сверху.';
+      } else if (scheduleHasClasses) {
+        h3.textContent = isToday ? 'Сегодня пар нет' : 'На этот день пар нет';
+        p.textContent = 'Пары есть в другие дни — выберите нужный день в полоске сверху.';
+      } else {
+        h3.textContent = 'На этот день пар пока нет';
+        p.textContent = 'Добавьте пару вручную или загрузите пример, чтобы посмотреть, как всё выглядит.';
+      }
+    }
+  }
+
+  // ---------------- Рендер: долги ----------------
+  function deadlineInfo(deadline, status) {
+    if (!deadline) return { text: 'Без дедлайна', cls: '' };
+    const d = parseISODate(deadline);
+    if (!d) return { text: 'Без дедлайна', cls: '' };
+    const today = startOfDay(new Date());
+    const diff = Math.round((d - today) / 86400000);
+    const dateStr = d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' }).replace('.', '');
+    if (status === 'done') return { text: `Дедлайн ${dateStr}`, cls: '' };
+    if (diff < 0) return { text: `Просрочено на ${-diff} ${plural(-diff, ['день', 'дня', 'дней'])} · ${dateStr}`, cls: 'overdue' };
+    if (diff === 0) return { text: `Сдать сегодня · ${dateStr}`, cls: 'overdue' };
+    if (diff === 1) return { text: `Завтра · ${dateStr}`, cls: 'soon' };
+    if (diff <= 3) return { text: `Через ${diff} ${plural(diff, ['день', 'дня', 'дней'])} · ${dateStr}`, cls: 'soon' };
+    return { text: `До ${dateStr} (${diff} ${plural(diff, ['день', 'дня', 'дней'])})`, cls: '' };
+  }
+
+  function renderDebts() {
+    const today = startOfDay(new Date());
+    const open = state.debts.filter((d) => d.status !== 'done');
+    const done = state.debts.filter((d) => d.status === 'done');
+    const overdue = open.filter((d) => {
+      const dt = parseISODate(d.deadline);
+      return dt && dt < today;
+    });
+    $('debtStats').innerHTML = `
+      <div class="stat-card"><div class="stat-value">${open.length}</div><div class="stat-label">Открытых долгов</div></div>
+      <div class="stat-card ${overdue.length ? 'danger' : ''}"><div class="stat-value">${overdue.length}</div><div class="stat-label">Просрочено</div></div>
+      <div class="stat-card success"><div class="stat-value">${done.length}</div><div class="stat-label">Сдано</div></div>`;
+
+    const openSorted = open.slice().sort((a, b) => {
+      const ad = a.deadline || '9999-99-99', bd = b.deadline || '9999-99-99';
+      return ad.localeCompare(bd) || a.subject.localeCompare(b.subject, 'ru');
+    });
+    const sorted = [...openSorted, ...done.slice().sort((a, b) => a.subject.localeCompare(b.subject, 'ru'))];
+
+    const list = $('debtList');
+    const empty = $('debtEmpty');
+    list.hidden = sorted.length === 0;
+    empty.hidden = sorted.length > 0;
+    if (!sorted.length) { list.innerHTML = ''; return; }
+
+    list.innerHTML = sorted.map((d) => {
+      const info = deadlineInfo(d.deadline, d.status);
+      const done = d.status === 'done';
+      const meta = [];
+      if (d.teacher) meta.push(`<span>👤 ${esc(d.teacher)}</span>`);
+      if (d.deadline) meta.push(`<span class="debt-due ${info.cls}">${esc(info.text)}</span>`);
+      else meta.push('<span>Без дедлайна</span>');
+      return `<article class="debt-card ${done ? 'is-done' : ''}" data-id="${esc(d.id)}">
+        <div class="debt-top">
+          <div class="debt-main">
+            <div class="debt-subject">${esc(d.subject)}</div>
+            ${d.what ? `<div class="debt-what">${esc(d.what)}</div>` : ''}
+          </div>
+          <button type="button" class="debt-done-btn ${done ? 'is-done' : ''}" data-action="toggle-debt" data-id="${esc(d.id)}">
+            ${done ? '✓ Сдано' : 'Отметить сданным'}
+          </button>
+        </div>
+        ${meta.length ? `<div class="debt-meta">${meta.join('')}</div>` : ''}
+        ${d.note ? `<div class="debt-note">${esc(d.note)}</div>` : ''}
+        <div class="card-actions">
+          <button type="button" class="icon-btn sm" data-action="edit-debt" data-id="${esc(d.id)}" aria-label="Редактировать долг" title="Редактировать">✏️</button>
+          <button type="button" class="icon-btn sm danger" data-action="delete-debt" data-id="${esc(d.id)}" aria-label="Удалить долг" title="Удалить">🗑</button>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  // ---------------- Рендер: преподаватели ----------------
+  function renderTeacherSearchInput() {
+    // фильтрация без перерисовки поля поиска
+    renderTeachersList();
+  }
+
+  function renderTeachersList() {
+    const list = $('teacherList');
+    const empty = $('teacherEmpty');
+    const queryRaw = ($('teacherSearch').value || '').trim();
+    const query = queryRaw.toLowerCase();
+
+    const teachers = state.teachers.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    const filtered = teachers.filter((t) => {
+      if (!query) return true;
+      return [t.name, t.room, t.phone].some((v) => String(v || '').toLowerCase().includes(query));
+    });
+
+    if (!filtered.length) {
+      list.hidden = true;
+      list.innerHTML = '';
+      empty.hidden = false;
+      const h3 = empty.querySelector('h3');
+      const p = empty.querySelector('p');
+      const btn = $('addTeacherEmptyBtn');
+      if (teachers.length && queryRaw) {
+        h3.textContent = 'Ничего не найдено';
+        p.textContent = `По запросу «${queryRaw}» преподавателей нет.`;
+        btn.hidden = true;
+      } else {
+        h3.textContent = 'Преподавателей пока нет';
+        p.textContent = 'Добавьте преподавателя: ФИО, кабинет и телефон — и отмечайте дни, когда он принимает.';
+        btn.hidden = false;
+      }
+      return;
+    }
+
+    empty.hidden = true;
+    list.hidden = false;
+    const todayIso = toISODate(new Date());
+
+    list.innerHTML = filtered.map((t) => {
+      const initials = t.name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join('') || '👤';
+      const tel = String(t.phone || '').replace(/[^\d+]/g, '');
+      const presence = (t.presence || []).slice().sort((a, b) => a.date.localeCompare(b.date));
+      const presentHtml = presence.map((p) => {
+        const time = p.start ? `${p.start}${p.end ? '–' + p.end : ''}` : '';
+        const cls = p.date === todayIso ? 'is-today' : (p.date < todayIso ? 'is-past' : '');
+        return `<span class="presence-chip ${cls}" title="День приёма">📅 ${esc(fmtShortDate(p.date))}${time ? ` <span class="presence-time">${esc(time)}</span>` : ''}</span>`;
+      }).join('');
+      return `<article class="teacher-card" data-id="${esc(t.id)}">
+        <div class="avatar" aria-hidden="true">${esc(initials)}</div>
+        <div class="teacher-main">
+          <div class="teacher-name">${esc(t.name)}</div>
+          <div class="teacher-fields">
+            ${t.room ? `<span class="room-line">🚪 Кабинет ${esc(t.room)}</span>` : ''}
+            ${t.phone ? `<span>☎️ <a href="tel:${esc(tel)}">${esc(t.phone)}</a></span>` : ''}
+          </div>
+          ${t.note ? `<div class="teacher-note">${esc(t.note)}</div>` : ''}
+          ${presentHtml ? `<div class="presence-list">${presentHtml}</div>` : '<div class="muted small" style="margin-top:8px">Дни приёма не указаны</div>'}
+          <div class="card-actions">
+            <button type="button" class="icon-btn sm" data-action="edit-teacher" data-id="${esc(t.id)}" aria-label="Редактировать преподавателя" title="Редактировать">✏️</button>
+            <button type="button" class="icon-btn sm danger" data-action="delete-teacher" data-id="${esc(t.id)}" aria-label="Удалить преподавателя" title="Удалить">🗑</button>
+          </div>
+        </div>
+      </article>`;
+    }).join('');
+  }
+
+  function renderTeacherDatalist() {
+    $('teacherNames').innerHTML = state.teachers
+      .slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'))
+      .map((t) => `<option value="${esc(t.name)}"></option>`).join('');
+  }
+
+  function renderAll() {
+    updateHeader();
+    renderSchedule();
+    renderDebts();
+    renderTeachersList();
+    renderTeacherDatalist();
+  }
+
+  // ---------------- Диалог: пара ----------------
+  function openClassDialog(id) {
+    const schedule = activeSchedule();
+    const item = id ? schedule.classes.find((c) => c.id === id) : null;
+    $('classDialogTitle').textContent = item ? 'Редактировать пару' : 'Добавить пару';
+    $('classId').value = item ? item.id : '';
+    $('classSubject').value = item ? item.subject : '';
+    $('classDay').innerHTML = DAY_SHORT.map((d, i) => `<option value="${i}">${cap(DAY_FULL[i])}</option>`).join('');
+    $('classDay').value = item ? String(item.day) : String(selectedDay);
+    $('classStart').value = item ? item.start : '09:00';
+    $('classEnd').value = item ? item.end : '10:30';
+    $('classRoom').value = item ? item.room : '';
+    $('classTeacher').value = item ? item.teacher : '';
+    $('classParity').value = item ? item.parity : 'all';
+    hideError('classError');
+    renderTeacherDatalist();
+    openDialog($('classDialog'));
+    setTimeout(() => { try { $('classSubject').focus(); } catch (e) {} }, 50);
+  }
+
+  $('classForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const subject = $('classSubject').value.trim();
+    const start = $('classStart').value;
+    const end = $('classEnd').value;
+    const day = clampInt($('classDay').value, 0, 6, 0);
+    const sm = timeToMin(start), em = timeToMin(end);
+    if (!subject) return showError('classError', 'Укажите название предмета.');
+    if (sm == null || em == null) return showError('classError', 'Укажите время начала и конца пары.');
+    if (em <= sm) return showError('classError', 'Время конца должно быть позже времени начала.');
+
+    const data = {
+      subject,
+      day,
+      start,
+      end,
+      room: $('classRoom').value.trim(),
+      teacher: $('classTeacher').value.trim(),
+      parity: ['all', 'even', 'odd'].includes($('classParity').value) ? $('classParity').value : 'all'
+    };
+    const id = $('classId').value;
+    const schedule = activeSchedule();
+    if (id) {
+      const item = schedule.classes.find((c) => c.id === id);
+      if (item) Object.assign(item, data);
+    } else {
+      schedule.classes.push({ id: uid(), ...data });
+    }
+    saveState();
+    selectedDay = day;
+    closeDialog($('classDialog'));
+    renderSchedule();
+    renderTeacherDatalist();
+    showToast(id ? 'Пара обновлена' : 'Пара добавлена');
+  });
+
+  $('addClassBtn').addEventListener('click', () => openClassDialog(null));
+  $('addClassEmptyBtn').addEventListener('click', () => openClassDialog(null));
+  $('classList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const schedule = activeSchedule();
+    if (btn.dataset.action === 'edit-class') {
+      openClassDialog(id);
+    } else if (btn.dataset.action === 'delete-class') {
+      const item = schedule.classes.find((c) => c.id === id);
+      if (!item) return;
+      if (confirm(`Удалить пару «${item.subject}»?`)) {
+        schedule.classes = schedule.classes.filter((c) => c.id !== id);
+        saveState();
+        renderSchedule();
+        showToast('Пара удалена');
+      }
+    }
+  });
+
+  // ---------------- Демо ----------------
+  function loadDemo() {
+    const today = new Date();
+    const tIdx = dayIndex(today);
+    const isoToday = toISODate(today);
+    const isoTomorrow = toISODate(addDays(today, 1));
+    const mk = (subject, day, start, end, room, teacher, parity = 'all') => ({
+      id: uid(), subject, day, start, end, room, teacher, parity
+    });
+    const s = {
+      id: uid(),
+      name: 'Пример расписания',
+      classes: [
+        mk('Математика', tIdx, '09:00', '10:30', '210', 'Иванов Иван Иванович'),
+        mk('Программирование', tIdx, '10:45', '12:15', '305', 'Петрова Анна Сергеевна'),
+        mk('История', tIdx, '13:00', '14:30', '112', 'Сидоров Павел Олегович'),
+        mk('Английский язык', tIdx, '14:45', '16:15', '401', 'Смирнова Елена Викторовна'),
+        mk('Физика', (tIdx + 1) % 7, '11:00', '12:30', '210', 'Иванов Иван Иванович'),
+        mk('Информатика', (tIdx + 2) % 7, '09:00', '10:30', '305', 'Петрова Анна Сергеевна', 'even'),
+        mk('Физкультура', (tIdx + 3) % 7, '09:00', '10:30', 'Спортзал', 'Орлов Дмитрий Сергеевич', 'odd')
+      ]
+    };
+    state.schedules.push(s);
+    state.activeScheduleId = s.id;
+
+    const demoTeachers = [
+      { name: 'Иванов Иван Иванович', room: '210', phone: '+998 90 123 45 67', note: 'Принимает долги по математике и физике', presence: [{ date: isoToday, start: '14:00', end: '16:00' }] },
+      { name: 'Петрова Анна Сергеевна', room: '305', phone: '+998 91 765 43 21', note: '', presence: [{ date: isoTomorrow, start: '15:00', end: '17:00' }] },
+      { name: 'Сидоров Павел Олегович', room: '112', phone: '', note: '', presence: [] },
+      { name: 'Смирнова Елена Викторовна', room: '401', phone: '', note: '', presence: [] },
+      { name: 'Орлов Дмитрий Сергеевич', room: 'Спортзал', phone: '', note: '', presence: [] }
+    ];
+    demoTeachers.forEach((dt) => {
+      if (!state.teachers.some((t) => norm(t.name) === norm(dt.name))) {
+        state.teachers.push({
+          id: uid(), name: dt.name, room: dt.room, phone: dt.phone, note: dt.note,
+          presence: dt.presence.map((p) => ({ id: uid(), ...p }))
+        });
+      }
+    });
+    selectedDay = tIdx;
+    saveState();
+    renderAll();
+    showToast('Пример загружен');
+  }
+  $('loadDemoBtn').addEventListener('click', loadDemo);
+
+  // ---------------- Диалог: долг ----------------
+  function openDebtDialog(id) {
+    const item = id ? state.debts.find((d) => d.id === id) : null;
+    $('debtDialogTitle').textContent = item ? 'Редактировать долг' : 'Добавить долг';
+    $('debtId').value = item ? item.id : '';
+    $('debtSubject').value = item ? item.subject : '';
+    $('debtTeacher').value = item ? item.teacher : '';
+    $('debtWhat').value = item ? item.what : '';
+    $('debtDeadline').value = item ? item.deadline : '';
+    $('debtNote').value = item ? item.note : '';
+    $('debtStatus').value = item ? item.status : 'open';
+    hideError('debtError');
+    renderTeacherDatalist();
+    openDialog($('debtDialog'));
+    setTimeout(() => { try { $('debtSubject').focus(); } catch (e) {} }, 50);
+  }
+
+  $('debtForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const subject = $('debtSubject').value.trim();
+    if (!subject) return showError('debtError', 'Укажите предмет.');
+    const data = {
+      subject,
+      teacher: $('debtTeacher').value.trim(),
+      what: $('debtWhat').value.trim(),
+      deadline: $('debtDeadline').value || '',
+      note: $('debtNote').value.trim(),
+      status: $('debtStatus').value === 'done' ? 'done' : 'open'
+    };
+    const id = $('debtId').value;
+    if (id) {
+      const item = state.debts.find((d) => d.id === id);
+      if (item) Object.assign(item, data);
+    } else {
+      state.debts.push({ id: uid(), ...data });
+    }
+    saveState();
+    closeDialog($('debtDialog'));
+    renderDebts();
+    showToast(id ? 'Долг обновлён' : 'Долг добавлен');
+  });
+
+  $('addDebtBtn').addEventListener('click', () => openDebtDialog(null));
+  $('addDebtEmptyBtn').addEventListener('click', () => openDebtDialog(null));
+  $('debtList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const item = state.debts.find((d) => d.id === id);
+    if (!item) return;
+    if (btn.dataset.action === 'toggle-debt') {
+      item.status = item.status === 'done' ? 'open' : 'done';
+      saveState();
+      renderDebts();
+    } else if (btn.dataset.action === 'edit-debt') {
+      openDebtDialog(id);
+    } else if (btn.dataset.action === 'delete-debt') {
+      if (confirm(`Удалить долг «${item.subject}»?`)) {
+        state.debts = state.debts.filter((d) => d.id !== id);
+        saveState();
+        renderDebts();
+        showToast('Долг удалён');
+      }
+    }
+  });
+
+  // ---------------- Диалог: преподаватель ----------------
+  function makePresenceRow(p) {
+    const row = document.createElement('div');
+    row.className = 'presence-row';
+    row.innerHTML = `
+      <input type="date" class="presence-date" aria-label="Дата приёма" value="${esc(p && p.date || '')}">
+      <input type="time" class="presence-start" aria-label="Время с" value="${esc(p && p.start || '')}">
+      <input type="time" class="presence-end" aria-label="Время до" value="${esc(p && p.end || '')}">
+      <button type="button" class="icon-btn sm danger remove-presence" aria-label="Удалить дату" title="Удалить">✕</button>`;
+    row.querySelector('.remove-presence').addEventListener('click', () => {
+      row.remove();
+      updatePresenceHint();
+    });
+    return row;
+  }
+  function updatePresenceHint() {
+    const count = $('presenceRows').children.length;
+    $('presenceHint').textContent = count ? 'Указывайте время, если знаете: тогда сработает напоминание перед приёмом.' : 'Можно не заполнять — добавите позже.';
+  }
+  function openTeacherDialog(id) {
+    const item = id ? state.teachers.find((t) => t.id === id) : null;
+    $('teacherDialogTitle').textContent = item ? 'Редактировать преподавателя' : 'Добавить преподавателя';
+    $('teacherId').value = item ? item.id : '';
+    $('teacherName').value = item ? item.name : '';
+    $('teacherRoom').value = item ? item.room : '';
+    $('teacherPhone').value = item ? item.phone : '';
+    $('teacherNote').value = item ? item.note : '';
+    const rows = $('presenceRows');
+    rows.innerHTML = '';
+    (item ? item.presence : []).forEach((p) => rows.appendChild(makePresenceRow(p)));
+    updatePresenceHint();
+    hideError('teacherError');
+    openDialog($('teacherDialog'));
+    setTimeout(() => { try { $('teacherName').focus(); } catch (e) {} }, 50);
+  }
+  $('addPresenceBtn').addEventListener('click', () => {
+    const row = makePresenceRow(null);
+    $('presenceRows').appendChild(row);
+    updatePresenceHint();
+    const dateInput = row.querySelector('.presence-date');
+    try { dateInput.focus(); } catch (e) {}
+  });
+
+  $('teacherForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('teacherName').value.trim();
+    if (!name) return showError('teacherError', 'Укажите ФИО преподавателя.');
+    const presence = [];
+    for (const row of $('presenceRows').children) {
+      const date = row.querySelector('.presence-date').value;
+      const start = row.querySelector('.presence-start').value;
+      const end = row.querySelector('.presence-end').value;
+      if (!date) {
+        if (start || end) return showError('teacherError', 'В строке приёма не указана дата.');
+        continue;
+      }
+      const sm = timeToMin(start), em = timeToMin(end);
+      if (start && end && sm != null && em != null && em <= sm) {
+        return showError('teacherError', 'В дне приёма время «до» должно быть позже времени «с».');
+      }
+      if (!parseISODate(date)) return showError('teacherError', 'Некорректная дата приёма.');
+      presence.push({ id: uid(), date, start: start || '', end: end || '' });
+    }
+    const data = {
+      name,
+      room: $('teacherRoom').value.trim(),
+      phone: $('teacherPhone').value.trim(),
+      note: $('teacherNote').value.trim(),
+      presence
+    };
+    const id = $('teacherId').value;
+    if (id) {
+      const item = state.teachers.find((t) => t.id === id);
+      if (item) Object.assign(item, data);
+    } else {
+      state.teachers.push({ id: uid(), ...data });
+    }
+    saveState();
+    closeDialog($('teacherDialog'));
+    renderTeachersList();
+    renderTeacherDatalist();
+    showToast(id ? 'Преподаватель обновлён' : 'Преподаватель добавлен');
+  });
+
+  $('addTeacherBtn').addEventListener('click', () => openTeacherDialog(null));
+  $('addTeacherEmptyBtn').addEventListener('click', () => openTeacherDialog(null));
+  $('teacherSearch').addEventListener('input', renderTeachersList);
+  $('teacherList').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    const item = state.teachers.find((t) => t.id === id);
+    if (!item) return;
+    if (btn.dataset.action === 'edit-teacher') openTeacherDialog(id);
+    else if (btn.dataset.action === 'delete-teacher') {
+      if (confirm(`Удалить преподавателя «${item.name}»? Пары и долги останутся без изменений.`)) {
+        state.teachers = state.teachers.filter((t) => t.id !== id);
+        saveState();
+        renderTeachersList();
+        renderTeacherDatalist();
+        showToast('Преподаватель удалён');
+      }
+    }
+  });
+
+  // ---------------- Расписания (создать / переименовать / удалить) ----------------
+  function openScheduleDialog(mode, id) {
+    const s = id ? state.schedules.find((x) => x.id === id) : null;
+    $('scheduleDialogTitle').textContent = mode === 'rename' ? 'Переименовать расписание' : 'Новое расписание';
+    $('scheduleId').value = mode === 'rename' && s ? s.id : '';
+    $('scheduleNameInput').value = mode === 'rename' && s ? s.name : '';
+    hideError('scheduleError');
+    openDialog($('scheduleDialog'));
+    setTimeout(() => { try { $('scheduleNameInput').focus(); } catch (e) {} }, 50);
+  }
+  $('scheduleForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const name = $('scheduleNameInput').value.trim();
+    if (!name) return showError('scheduleError', 'Укажите название расписания.');
+    const id = $('scheduleId').value;
+    if (id) {
+      const s = state.schedules.find((x) => x.id === id);
+      if (s) s.name = name;
+    } else {
+      const s = newSchedule(name);
+      state.schedules.push(s);
+      state.activeScheduleId = s.id;
+    }
+    saveState();
+    closeDialog($('scheduleDialog'));
+    renderSchedule();
+    showToast(id ? 'Расписание переименовано' : 'Расписание создано');
+  });
+  $('newScheduleBtn').addEventListener('click', () => openScheduleDialog('new'));
+  $('scheduleSelect').addEventListener('change', (e) => {
+    state.activeScheduleId = e.target.value;
+    saveState();
+    renderSchedule();
+  });
+  $('scheduleMenuBtn').addEventListener('click', () => openDialog($('scheduleMenuDialog')));
+  $('renameScheduleBtn').addEventListener('click', () => {
+    const id = state.activeScheduleId;
+    closeDialog($('scheduleMenuDialog'));
+    openScheduleDialog('rename', id);
+  });
+  $('deleteScheduleBtn').addEventListener('click', () => {
+    if (state.schedules.length <= 1) {
+      showToast('Нельзя удалить единственное расписание');
+      return;
+    }
+    const s = activeSchedule();
+    if (confirm(`Удалить расписание «${s.name}»? Пары этого расписания будут удалены.`)) {
+      state.schedules = state.schedules.filter((x) => x.id !== s.id);
+      state.activeScheduleId = state.schedules[0].id;
+      saveState();
+      closeDialog($('scheduleMenuDialog'));
+      renderSchedule();
+      showToast('Расписание удалено');
+    }
+  });
+
+  // ---------------- Шаринг / экспорт / импорт ----------------
+  // Компактный формат ссылки (v: 2): классы — короткие массивы, время — минуты,
+  // преподаватели без дней приёма/кабинета не дублируются (они и так есть в парах).
+  // Понимает и старый формат v: 1 (объекты), чтобы прежние ссылки не ломались.
+  function buildSharePayload() {
+    const sched = activeSchedule();
+    const classes = (sched.classes || []).map((c) => [
+      c.subject,
+      c.day,
+      Number.isFinite(timeToMin(c.start)) ? timeToMin(c.start) : 540,
+      Number.isFinite(timeToMin(c.end)) ? timeToMin(c.end) : 630,
+      c.room || '',
+      c.teacher || '',
+      c.parity === 'even' ? 1 : c.parity === 'odd' ? 2 : 0
+    ]);
+    const referenced = new Set(classes.map((c) => norm(c[5])).filter(Boolean));
+    const teachers = state.teachers
+      .filter((t) => {
+        const hasPresence = !!(t.presence && t.presence.length);
+        return hasPresence || (referenced.has(norm(t.name)) && !!t.room);
+      })
+      .map((t) => [
+        t.name,
+        t.room || '',
+        (t.presence || []).map((p) => [p.date, p.start || '', p.end || ''])
+      ]);
+    const payload = { v: 2, k: 'pary-share', n: sched.name, c: classes };
+    if (teachers.length) payload.t = teachers;
+    return payload;
+  }
+
+  function minToTime(min) {
+    const n = Number(min);
+    if (!Number.isFinite(n) || n < 0 || n >= 1440) return '';
+    return pad2(Math.floor(n / 60)) + ':' + pad2(Math.floor(n % 60));
+  }
+
+  function validateSharePayload(payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    if (payload.k !== 'pary-share' || !Array.isArray(payload.c)) return null;
+    const classes = [];
+    for (const c of payload.c) {
+      let subject = '', day = 0, start = '09:00', end = '10:30', room = '', teacher = '', parity = 'all';
+      if (Array.isArray(c)) {
+        subject = String(c[0] || '').trim();
+        day = clampInt(c[1], 0,6, 0);
+        const a = minToTime(c[2]);
+        const b = minToTime(c[3]);
+        if (!a || !b) continue;
+        start = a; end = b;
+        room = String(c[4] || '').trim();
+        teacher = String(c[5] || '').trim();
+        parity = c[6] === 1 ? 'even' : c[6] === 2 ? 'odd' : 'all';
+      } else if (c && typeof c === 'object') {
+        subject = String(c.s || '').trim();
+        day = clampInt(c.d, 0, 6, 0);
+        start = /^\d{2}:\d{2}$/.test(c.a) ? c.a : '09:00';
+        end = /^\d{2}:\d{2}$/.test(c.b) ? c.b : '10:30';
+        room = String(c.r || '').trim();
+        teacher = String(c.t || '').trim();
+        parity = ['all', 'even', 'odd'].includes(c.p) ? c.p : 'all';
+      } else {
+        continue;
+      }
+      if (!subject) continue;
+      classes.push({
+        id: uid(),
+        subject: subject.slice(0, 200),
+        day,
+        start,
+        end,
+        room: room.slice(0, 80),
+        teacher: teacher.slice(0, 160),
+        parity
+      });
+    }
+
+    const byName = new Map();
+    const addPresence = (t, p) => {
+      if (!p.date) return;
+      const dup = t.presence.some((x) => x.date === p.date && (x.start || '') === (p.start || '') && (x.end || '') === (p.end || ''));
+      if (!dup) t.presence.push({ id: uid(), date: p.date, start: p.start || '', end: p.end || '' });
+    };
+    const addTeacher = (name, room, presence) => {
+      const key = norm(name);
+      if (!key) return null;
+      let t = byName.get(key);
+      if (!t) {
+        t = { name, room: room || '', presence: [] };
+        byName.set(key, t);
+      } else if (!t.room && room) {
+        t.room = room;
+      }
+      (presence || []).forEach((p) => addPresence(t, p));
+      return t;
+    };
+
+    if (Array.isArray(payload.t)) {
+      for (const t of payload.t) {
+        if (Array.isArray(t)) {
+          const name = String(t[0] || '').trim().slice(0, 160);
+          if (!name) continue;
+          const presence = Array.isArray(t[2]) ? t[2].map((p) => {
+            const raw = Array.isArray(p) ? p : [];
+            return {
+              date: /^\d{4}-\d{2}-\d{2}$/.test(raw[0]) ? raw[0] : '',
+              start: /^\d{2}:\d{2}$/.test(raw[1]) ? raw[1] : '',
+              end: /^\d{2}:\d{2}$/.test(raw[2]) ? raw[2] : ''
+            };
+          }).filter((p) => p.date) : [];
+          addTeacher(name, String(t[1] || '').trim().slice(0, 80), presence);
+        } else if (t && typeof t === 'object') {
+          const name = String(t.n || '').trim().slice(0, 160);
+          if (!name) continue;
+          const presence = Array.isArray(t.d) ? t.d.map((p) => ({
+            date: /^\d{4}-\d{2}-\d{2}$/.test(p && p.d) ? p.d : '',
+            start: /^\d{2}:\d{2}$/.test(p && p.a) ? p.a : '',
+            end: /^\d{2}:\d{2}$/.test(p && p.b) ? p.b : ''
+          })).filter((p) => p.date) : [];
+          addTeacher(name, String(t.r || '').trim().slice(0, 80), presence);
+        }
+      }
+    }
+    // Преподаватели из пар, которых не было в таблице t, всё равно попадают в справочник
+    for (const c of classes) {
+      if (c.teacher && !byName.has(norm(c.teacher))) addTeacher(c.teacher, '', []);
+    }
+    const teachers = [...byName.values()];
+    const name = String(payload.name || payload.n || '').trim().slice(0, 80) || 'Поделённое расписание';
+    return { name, classes, teachers };
+  }
+
+  function bytesToB64url(bytes) {
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+  function b64urlToBytes(str) {
+    const clean = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+    const padded = clean + '='.repeat((4 - clean.length % 4) % 4);
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  async function deflateRaw(bytes) {
+    const cs = new CompressionStream('deflate-raw');
+    const writer = cs.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const buf = await new Response(cs.readable).arrayBuffer();
+    return new Uint8Array(buf);
+  }
+  async function inflateRaw(bytes) {
+    const ds = new DecompressionStream('deflate-raw');
+    const writer = ds.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const buf = await new Response(ds.readable).arrayBuffer();
+    return new Uint8Array(buf);
+  }
+  async function encodeSharePayload(payload) {
+    const json = JSON.stringify(payload);
+    const bytes = new TextEncoder().encode(json);
+    let code;
+    if (typeof CompressionStream !== 'undefined' && typeof DecompressionStream !== 'undefined') {
+      try {
+        const comp = await deflateRaw(bytes);
+        code = 'z' + bytesToB64url(comp);
+      } catch (e) {
+        code = 'j' + bytesToB64url(bytes);
+      }
+    } else {
+      code = 'j' + bytesToB64url(bytes);
+    }
+    const base = location.href.split('#')[0];
+    return base + '#share=' + code;
+  }
+  async function decodeShareCode(code) {
+    if (!code || code.length < 2) throw new Error('empty');
+    const flag = code[0];
+    let bytes = b64urlToBytes(code.slice(1));
+    if (flag === 'z') {
+      if (typeof DecompressionStream === 'undefined') throw new Error('no decompression');
+      bytes = await inflateRaw(bytes);
+    } else if (flag !== 'j') {
+      throw new Error('bad format');
+    }
+    const json = new TextDecoder().decode(bytes);
+    return JSON.parse(json);
+  }
+  function clearHashQuietly() {
+    try {
+      history.replaceState(null, '', location.href.split('#')[0]);
+    } catch (e) {
+      try { location.hash = ''; } catch (e2) {}
+    }
+  }
+  function safeFileName(name) {
+    return String(name || 'raspisanie').replace(/[\\/:*?"<>|]+/g, '_').trim().slice(0, 60) || 'raspisanie';
+  }
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
+  function downloadShareJson() {
+    const payload = buildSharePayload();
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    downloadBlob(blob, `raspisanie-${safeFileName(payload.name)}.json`);
+    showToast('JSON скачан');
+  }
+
+  let pendingShare = null;
+
+  function summarizePayload(clean) {
+    const presenceCount = clean.teachers.reduce((n, t) => n + t.presence.length, 0);
+    return {
+      classes: clean.classes.length,
+      teachers: clean.teachers.length,
+      presence: presenceCount
+    };
+  }
+
+  function showSharePreview(payload) {
+    const clean = validateSharePayload(payload);
+    if (!clean) {
+      showToast('Не удалось прочитать расписание из ссылки или файла');
+      return;
+    }
+    pendingShare = payload;
+    const sum = summarizePayload(clean);
+    $('previewShareInfo').innerHTML = `
+      <strong>${esc(clean.name)}</strong>
+      <div>Пар: <b>${sum.classes}</b></div>
+      <div>Преподавателей: <b>${sum.teachers}</b> · дней приёма: <b>${sum.presence}</b></div>
+      ${sum.classes ? `<ul>${clean.classes.slice(0, 5).map((c) => `<li>${DAY_SHORT[c.day]} ${esc(c.start)}–${esc(c.end)} · ${esc(c.subject)}${c.room ? ' · каб. ' + esc(c.room) : ''}</li>`).join('')}${sum.classes > 5 ? `<li>…и ещё ${sum.classes - 5}</li>` : ''}</ul>` : ''}
+    `;
+    openDialog($('previewShareDialog'));
+  }
+
+  function applyShared(payload) {
+    const clean = validateSharePayload(payload);
+    if (!clean) return 0;
+    const schedule = { id: uid(), name: clean.name, classes: clean.classes };
+    state.schedules.push(schedule);
+    state.activeScheduleId = schedule.id;
+    clean.teachers.forEach((st) => {
+      let existing = state.teachers.find((t) => norm(t.name) === norm(st.name));
+      if (!existing) {
+        existing = { id: uid(), name: st.name, room: st.room, phone: '', note: '', presence: [] };
+        state.teachers.push(existing);
+      } else if (!existing.room && st.room) {
+        existing.room = st.room;
+      }
+      st.presence.forEach((p) => {
+        const dup = existing.presence.some((x) => x.date === p.date && (x.start || '') === (p.start || '') && (x.end || '') === (p.end || ''));
+        if (!dup) existing.presence.push({ id: uid(), date: p.date, start: p.start || '', end: p.end || '' });
+      });
+    });
+    selectedDay = dayIndex(new Date());
+    saveState();
+    return clean.classes.length;
+  }
+
+  $('saveSharedBtn').addEventListener('click', () => {
+    if (!pendingShare) { closeDialog($('previewShareDialog')); return; }
+    const count = applyShared(pendingShare);
+    pendingShare = null;
+    closeDialog($('previewShareDialog'));
+    renderAll();
+    showToast(count ? `Расписание сохранено (${count} ${plural(count, ['пара', 'пары', 'пар'])})` : 'Расписание сохранено');
+  });
+  $('previewShareCancelBtn').addEventListener('click', () => closeDialog($('previewShareDialog')));
+  $('previewShareCloseBtn').addEventListener('click', () => closeDialog($('previewShareDialog')));
+  $('previewShareDialog').addEventListener('close', () => { pendingShare = null; });
+
+  async function handleShareHash() {
+    const hash = location.hash || '';
+    if (!hash.startsWith('#share=')) return;
+    const code = hash.slice('#share='.length);
+    clearHashQuietly();
+    try {
+      const payload = await decodeShareCode(code);
+      showSharePreview(payload);
+    } catch (e) {
+      showToast('Не удалось открыть ссылку с расписанием');
+    }
+  }
+
+  // ---- диалог шаринга ----
+  let shareRenderSeq = 0;
+  function buildQrSvg(text) {
+    if (typeof qrcode !== 'function') throw new Error('no qrcode');
+    const qr = qrcode(0, 'L');
+    qr.addData(text, 'Byte');
+    qr.make();
+    return qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+  }
+
+  function renderQr(text) {
+    const box = $('qrContainer');
+    const errEl = $('qrError');
+    const hintEl = $('qrHint');
+    errEl.hidden = true;
+    box.innerHTML = '';
+    try {
+      box.innerHTML = buildQrSvg(text);
+      if (hintEl) hintEl.hidden = false;
+    } catch (e) {
+      if (hintEl) hintEl.hidden = true;
+      box.innerHTML = '<div class="qr-unavailable">Ссылка слишком длинная для QR-кода.<br>Скопируйте ссылку кнопкой ниже или скачайте JSON.</div>';
+      errEl.hidden = false;
+      errEl.textContent = 'QR-код не поместился. Это не ошибка расписания — просто ссылка длинная.';
+    }
+  }
+
+  function openQrZoom() {
+    const text = $('shareLink').value;
+    if (!/^https?:\/\//i.test(text)) return;
+    try {
+      $('qrZoomContainer').innerHTML = buildQrSvg(text);
+      openDialog($('qrZoomDialog'));
+    } catch (e) {
+      showToast('Не удалось увеличить QR-код');
+    }
+  }
+  $('qrContainer').addEventListener('click', openQrZoom);
+  $('qrContainer').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openQrZoom(); }
+  });
+  $('qrZoomClose').addEventListener('click', () => closeDialog($('qrZoomDialog')));
+  $('qrZoomDialog').addEventListener('close', () => { $('qrZoomContainer').innerHTML = ''; });
+  $('shareDialog').addEventListener('close', () => {
+    if ($('qrZoomDialog').open) closeDialog($('qrZoomDialog'));
+  });
+
+  async function openShareDialog() {
+    const dlg = $('shareDialog');
+    const seq = ++shareRenderSeq;
+    $('shareTitle').textContent = `Поделиться: ${activeSchedule().name}`;
+    $('shareLink').value = 'Генерация ссылки…';
+    $('shareLengthHint').textContent = '';
+    $('qrContainer').innerHTML = '<div class="qr-unavailable">Готовим QR-код…</div>';
+    $('qrError').hidden = true;
+    if ($('qrHint')) $('qrHint').hidden = true;
+    openDialog(dlg);
+    const payload = buildSharePayload();
+    let link = '';
+    try {
+      link = await encodeSharePayload(payload);
+    } catch (e) {
+      link = '';
+    }
+    if (seq !== shareRenderSeq) return;
+    if (!link) {
+      $('shareLink').value = '';
+      $('qrContainer').innerHTML = '<div class="qr-unavailable">Не удалось сформировать ссылку.</div>';
+      $('shareLengthHint').textContent = 'Попробуйте скачать JSON.';
+      return;
+    }
+    $('shareLink').value = link;
+    $('shareLengthHint').textContent = `Длина ссылки: ${link.length} символов. Внутри только расписание и дни присутствия преподавателей.`;
+    renderQr(link);
+  }
+
+  $('shareBtn').addEventListener('click', openShareDialog);
+  $('downloadJsonBtn').addEventListener('click', downloadShareJson);
+  $('copyLinkBtn').addEventListener('click', async () => {
+    const text = $('shareLink').value;
+    if (!text) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = $('shareLink');
+        ta.focus(); ta.select();
+        const ok = document.execCommand('copy');
+        if (!ok) throw new Error('copy failed');
+      }
+      showToast('Ссылка скопирована');
+    } catch (e) {
+      const ta = $('shareLink');
+      ta.focus(); ta.select();
+      showToast('Выделил ссылку — скопируйте её вручную');
+    }
+  });
+  if (navigator.share) {
+    $('nativeShareBtn').hidden = false;
+    $('nativeShareBtn').addEventListener('click', async () => {
+      const text = $('shareLink').value;
+      if (!text) return;
+      try {
+        await navigator.share({ title: `Расписание: ${activeSchedule().name}`, text: `Расписание «${activeSchedule().name}»`, url: text });
+      } catch (e) { /* пользователь отменил */ }
+    });
+  }
+
+  // ---- импорт JSON ----
+  function triggerImport() {
+    const input = $('jsonFileInput');
+    input.value = '';
+    input.click();
+  }
+  $('jsonFileInput').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const payload = JSON.parse(String(reader.result || ''));
+        showSharePreview(payload);
+      } catch (err) {
+        showToast('Не удалось прочитать JSON-файл');
+      }
+    };
+    reader.onerror = () => showToast('Не удалось открыть файл');
+    reader.readAsText(file);
+  });
+  ['importJsonBtn', 'importJsonBtn2', 'settingsImportBtn'].forEach((id) => {
+    const el = $(id);
+    if (el) el.addEventListener('click', triggerImport);
+  });
+  $('exportScheduleJsonBtn').addEventListener('click', () => {
+    downloadShareJson();
+    closeDialog($('scheduleMenuDialog'));
+  });
+  $('settingsExportBtn').addEventListener('click', downloadShareJson);
+
+  // ---------------- Настройки уведомлений ----------------
+  function renderDayChips(container, days) {
+    const set = new Set(days || []);
+    container.innerHTML = DAY_SHORT.map((d, i) =>
+      `<label class="day-chip"><input type="checkbox" value="${i}"${set.has(i) ? ' checked' : ''}><span>${d}</span></label>`
+    ).join('');
+  }
+  function getCheckedDays(container) {
+    return [...container.querySelectorAll('input[type="checkbox"]:checked')]
+      .map((x) => Number(x.value)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6).sort((a, b) => a - b);
+  }
+  function notificationPermissionState() {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    return Notification.permission;
+  }
+  function updatePermissionUI() {
+    const p = notificationPermissionState();
+    const text = $('notifyPermissionText');
+    const btn = $('requestNotifyBtn');
+    if (!text || !btn) return;
+    if (!window.isSecureContext) {
+      text.textContent = 'Уведомления браузера требуют HTTPS или localhost. Сейчас доступны только напоминания баннером на странице.';
+      btn.hidden = true;
+      return;
+    }
+    if (p === 'unsupported') {
+      text.textContent = 'Браузер не поддерживает системные уведомления — напоминания будут баннером на странице.';
+      btn.hidden = true;
+    } else if (p === 'granted') {
+      text.textContent = 'Разрешение на уведомления: разрешено ✅';
+      btn.hidden = true;
+    } else if (p === 'denied') {
+      text.textContent = 'Уведомления запрещены в настройках браузера. Напоминания будут баннером на странице.';
+      btn.hidden = true;
+    } else {
+      text.textContent = 'Разрешение на уведомления: не запрашивалось';
+      btn.hidden = false;
+    }
+  }
+  function renderSettings() {
+    const n = state.notifications;
+    $('notifyEnabled').checked = !!n.enabled;
+    $('notifySound').checked = !!n.sound;
+    $('morningEnabled').checked = !!n.morning.enabled;
+    $('morningTime').value = n.morning.time;
+    renderDayChips($('morningDays'), n.morning.days);
+    $('after4Enabled').checked = !!n.after4.enabled;
+    renderDayChips($('after4Days'), n.after4.days);
+    $('after4FallbackEnabled').checked = !!n.after4.fallbackEnabled;
+    $('after4FallbackTime').value = n.after4.fallbackTime;
+    $('beforeClassEnabled').checked = !!n.beforeClass.enabled;
+    $('beforeClassMinutes').value = n.beforeClass.minutes;
+    renderDayChips($('beforeClassDays'), n.beforeClass.days);
+    $('beforePresenceEnabled').checked = !!n.beforePresence.enabled;
+    $('beforePresenceMinutes').value = n.beforePresence.minutes;
+    renderDayChips($('beforePresenceDays'), n.beforePresence.days);
+    updatePermissionUI();
+  }
+  function readSettingsFromUI() {
+    const n = state.notifications;
+    n.enabled = $('notifyEnabled').checked;
+    n.sound = $('notifySound').checked;
+    n.morning.enabled = $('morningEnabled').checked;
+    n.morning.time = $('morningTime').value || '07:50';
+    n.morning.days = getCheckedDays($('morningDays'));
+    n.after4.enabled = $('after4Enabled').checked;
+    n.after4.days = getCheckedDays($('after4Days'));
+    n.after4.fallbackEnabled = $('after4FallbackEnabled').checked;
+    n.after4.fallbackTime = $('after4FallbackTime').value || '14:00';
+    n.beforeClass.enabled = $('beforeClassEnabled').checked;
+    const bc = clampInt($('beforeClassMinutes').value, 1, 180, 10);
+    $('beforeClassMinutes').value = bc;
+    n.beforeClass.minutes = bc;
+    n.beforeClass.days = getCheckedDays($('beforeClassDays'));
+    n.beforePresence.enabled = $('beforePresenceEnabled').checked;
+    const bp = clampInt($('beforePresenceMinutes').value, 1, 180, 15);
+    $('beforePresenceMinutes').value = bp;
+    n.beforePresence.minutes = bp;
+    n.beforePresence.days = getCheckedDays($('beforePresenceDays'));
+    saveState();
+  }
+  $('openSettingsBtn').addEventListener('click', () => {
+    renderSettings();
+    openDialog($('settingsDialog'));
+  });
+  $('settingsDialog').addEventListener('change', (e) => {
+    if (e.target && ['INPUT', 'SELECT'].includes(e.target.tagName)) readSettingsFromUI();
+  });
+  $('requestNotifyBtn').addEventListener('click', async () => {
+    if (typeof Notification === 'undefined') return showToast('Браузер не поддерживает уведомления');
+    try {
+      const p = await Notification.requestPermission();
+      updatePermissionUI();
+      showToast(p === 'granted' ? 'Уведомления разрешены' : 'Уведомления не разрешены');
+    } catch (e) {
+      updatePermissionUI();
+      showToast('Не удалось запросить разрешение');
+    }
+  });
+
+  // ---------------- Доставка уведомлений ----------------
+  let audioCtx = null;
+  function beep() {
+    if (!state.notifications.sound) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const t0 = audioCtx.currentTime;
+      [0, 0.22].forEach((offset) => {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = 880;
+        gain.gain.setValueAtTime(0.0001, t0 + offset);
+        gain.gain.exponentialRampToValueAtTime(0.09, t0 + offset + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, t0 + offset + 0.16);
+        osc.connect(gain).connect(audioCtx.destination);
+        osc.start(t0 + offset);
+        osc.stop(t0 + offset + 0.18);
+      });
+    } catch (e) { /* звук не критичен */ }
+  }
+
+  function showBanner(title, body) {
+    const el = $('notifyBanner');
+    $('notifyBannerTitle').textContent = title;
+    $('notifyBannerText').textContent = body;
+    el.hidden = false;
+    clearTimeout(bannerTimer);
+    bannerTimer = setTimeout(() => { el.hidden = true; }, 12000);
+  }
+  $('notifyBannerClose').addEventListener('click', () => {
+    clearTimeout(bannerTimer);
+    $('notifyBanner').hidden = true;
+  });
+
+  function deliverNotification(title, body, tag) {
+    showBanner(title, body);
+    beep();
+    try {
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && window.isSecureContext) {
+        const n = new Notification(title, {
+          body, tag,
+          icon: 'icons/icon-192.png',
+          badge: 'icons/icon-192.png'
+        });
+        n.onclick = () => { try { window.focus(); } catch (e) {} n.close(); };
+      }
+    } catch (e) { /* баннер уже показан */ }
+  }
+
+  // ---- проверка расписания / долгов для текстов ----
+  function classesTodaySorted() {
+    return classesForDay(dayIndex(new Date()), true);
+  }
+  function openDebts() {
+    return state.debts.filter((d) => d.status !== 'done');
+  }
+  function presenceToday() {
+    const today = toISODate(new Date());
+    const out = [];
+    state.teachers.forEach((t) => {
+      (t.presence || []).forEach((p) => {
+        if (p.date === today) out.push({ teacher: t, presence: p });
+      });
+    });
+    return out.sort((a, b) => (timeToMin(a.presence.start) ?? 1440) - (timeToMin(b.presence.start) ?? 1440));
+  }
+  function presenceLine(t, p) {
+    const time = p.start ? `${p.start}${p.end ? '–' + p.end : ''} ` : '';
+    return `${t.name}${time ? ' (' + time.trim() + ')' : ''}`;
+  }
+  function buildMorningText() {
+    const classes = classesTodaySorted();
+    const debts = openDebts();
+    const pres = presenceToday();
+    const lines = [];
+    if (classes.length) {
+      lines.push(`Пары: ${classes.map((c) => `${c.start} ${c.subject}${c.room ? ' (каб. ' + c.room + ')' : ''}`).join('; ')}`);
+    } else {
+      lines.push('Пар сегодня нет.');
+    }
+    if (debts.length) lines.push(`Открытых долгов: ${debts.length}.`);
+    if (pres.length) lines.push(`Принимают сегодня: ${pres.map((x) => presenceLine(x.teacher, x.presence)).join('; ')}`);
+    return lines.join('\n');
+  }
+  function buildAfter4Text() {
+    const debts = openDebts();
+    const pres = presenceToday();
+    const lines = [];
+    if (debts.length) {
+      lines.push('Долги: ' + debts.slice(0, 4).map((d) => `${d.subject}${d.what ? ' — ' + d.what : ''}${d.teacher ? ' (' + shortName(d.teacher) + ')' : ''}`).join('; ') + (debts.length > 4 ? `; и ещё ${debts.length - 4}` : ''));
+    } else {
+      lines.push('Открытых долгов нет 🎉');
+    }
+    if (pres.length) lines.push('Сегодня принимают: ' + pres.map((x) => presenceLine(x.teacher, x.presence)).join('; '));
+    return lines.join('\n');
+  }
+  function buildBeforeClassText(c, minutes) {
+    const parts = [`Через ${minutes} ${plural(minutes, ['минуту', 'минуты', 'минут'])}: ${c.subject}`];
+    if (c.room) parts.push(`каб. ${c.room}`);
+    if (c.teacher) parts.push(c.teacher);
+    parts.push(`${c.start}–${c.end}`);
+    return parts.join(' · ');
+  }
+
+  // ---- учёт отправленных напоминаний ----
+  function todayKey() { return toISODate(new Date()); }
+  function loadFired() {
+    try {
+      const raw = localStorage.getItem(FIRED_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      if (obj && obj.date === todayKey() && Array.isArray(obj.keys)) return obj;
+    } catch (e) {}
+    return { date: todayKey(), keys: [] };
+  }
+  function saveFired(fired) {
+    try { localStorage.setItem(FIRED_KEY, JSON.stringify(fired)); } catch (e) {}
+  }
+
+  function checkReminders() {
+    const n = state.notifications;
+    if (!n || !n.enabled) return;
+    const now = new Date();
+    const today = toISODate(now);
+    const day = dayIndex(now);
+    const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    const due = (hm, windowMin) => {
+      const t = timeToMin(hm);
+      if (t == null) return false;
+      const diff = nowSec / 60 - t;
+      return diff >= 0 && diff < (windowMin || 2);
+    };
+    const fired = loadFired();
+    if (fired.date !== today) { fired.date = today; fired.keys = []; }
+
+    let changed = false;
+    const fireOnce = (key, title, body, tag) => {
+      if (fired.keys.includes(key)) return;
+      fired.keys.push(key);
+      changed = true;
+      deliverNotification(title, body, tag || key);
+    };
+
+    // 1) Утреннее
+    if (n.morning && n.morning.enabled && n.morning.days.includes(day) && due(n.morning.time, 2)) {
+      fireOnce(`morning:${today}`, 'Доброе утро! Расписание на сегодня', buildMorningText(), 'pary-morning');
+    }
+
+    // 2) После 4-й пары
+    if (n.after4 && n.after4.enabled && n.after4.days.includes(day)) {
+      const classes = classesTodaySorted();
+      if (classes.length >= 4) {
+        const fourthEnd = timeToMin(classes[3].end);
+        if (fourthEnd != null) {
+          const diff = nowSec / 60 - fourthEnd;
+          if (diff >= 0 && diff < 2) {
+            fireOnce(`after4:${today}`, 'После 4-й пары', buildAfter4Text(), 'pary-after4');
+          }
+        }
+      } else if (n.after4.fallbackEnabled && due(n.after4.fallbackTime, 2)) {
+        fireOnce(`after4:${today}`, 'Пора проверить долги', buildAfter4Text(), 'pary-after4');
+      }
+    }
+
+    // 3) Перед началом пары
+    if (n.beforeClass && n.beforeClass.enabled && n.beforeClass.days.includes(day)) {
+      const classes = classesTodaySorted();
+      classes.forEach((c) => {
+        const startMin = timeToMin(c.start);
+        if (startMin == null) return;
+        const targetMin = startMin - n.beforeClass.minutes;
+        const diff = nowSec / 60 - targetMin;
+        if (diff >= 0 && diff < 2) {
+          fireOnce(`class:${today}:${c.id}`, 'Скоро пара', buildBeforeClassText(c, n.beforeClass.minutes), 'pary-class-' + c.id);
+        }
+      });
+    }
+
+    // 4) Перед приёмом преподавателя
+    if (n.beforePresence && n.beforePresence.enabled && n.beforePresence.days.includes(day)) {
+      presenceToday().forEach(({ teacher, presence }) => {
+        if (!presence.start) return;
+        const startMin = timeToMin(presence.start);
+        if (startMin == null) return;
+        const targetMin = startMin - n.beforePresence.minutes;
+        const diff = nowSec / 60 - targetMin;
+        if (diff >= 0 && diff < 2) {
+          const time = `${presence.start}${presence.end ? '–' + presence.end : ''}`;
+          fireOnce(`presence:${today}:${teacher.id}:${presence.id}`, 'Скоро приём преподавателя',
+            `${teacher.name} принимает сегодня ${time}${teacher.room ? ' · каб. ' + teacher.room : ''}`,
+            'pary-presence-' + presence.id);
+        }
+      });
+    }
+
+    if (changed) saveFired(fired);
+  }
+
+  $('testNotifyBtn').addEventListener('click', async () => {
+    readSettingsFromUI();
+    if (typeof Notification !== 'undefined' && Notification.permission === 'default' && window.isSecureContext) {
+      try { await Notification.requestPermission(); } catch (e) {}
+      updatePermissionUI();
+    }
+    deliverNotification('Проверка уведомления', 'Если вы видите это сообщение — напоминания работают ✅', 'pary-test');
+  });
+
+  // ---------------- PWA ----------------
+  let deferredInstallPrompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    const btn = $('installBtn');
+    if (btn) btn.hidden = false;
+  });
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    const btn = $('installBtn');
+    if (btn) btn.hidden = true;
+    showToast('Приложение установлено');
+  });
+  $('installBtn').addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    try {
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+    } catch (e) {}
+    deferredInstallPrompt = null;
+    $('installBtn').hidden = true;
+  });
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+    });
+  }
+
+  // ---------------- Ошибки форм / закрытие диалогов ----------------
+  function showError(id, text) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = text;
+    el.hidden = false;
+  }
+  function hideError(id) {
+    const el = $(id);
+    if (el) el.hidden = true;
+  }
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-close-dialog]');
+    if (btn) {
+      const dlg = $(btn.dataset.closeDialog);
+      closeDialog(dlg);
+    }
+  });
+  document.querySelectorAll('dialog').forEach((dlg) => {
+    dlg.addEventListener('click', (e) => {
+      if (e.target === dlg) closeDialog(dlg);
+    });
+  });
+
+  // ---------------- Сброс ----------------
+  $('resetAllBtn').addEventListener('click', () => {
+    if (!confirm('Сбросить все данные? Будут удалены расписания, долги, преподаватели и настройки на этом устройстве.')) return;
+    if (!confirm('Точно сбросить? Это действие нельзя отменить.')) return;
+    state = defaultState();
+    try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(FIRED_KEY); } catch (e) {}
+    saveState();
+    selectedDay = dayIndex(new Date());
+    closeDialog($('settingsDialog'));
+    renderAll();
+    showToast('Все данные сброшены');
+  });
+
+  // Если сегодня пар нет, при запуске открываем ближайший день с парами
+  function pickInitialDay() {
+    const todayIdx = dayIndex(new Date());
+    selectedDay = todayIdx;
+    if (classesForDay(selectedDay, true).length) return;
+    const hasAny = (activeSchedule().classes || []).some((c) => parityMatches(c));
+    if (!hasAny) return;
+    for (let step = 1; step <= 7; step++) {
+      const d = (todayIdx + step) % 7;
+      if (classesForDay(d, true).length) { selectedDay = d; return; }
+    }
+  }
+
+  // ---------------- Фоновая мелодия ----------------
+  // Тихая петля на Web Audio: без файлов и без интернета.
+  const MUSIC_CHORDS = [
+    { bass: 110.00, notes: [220.00, 261.63, 329.63] }, // Am
+    { bass: 87.31,  notes: [174.61, 220.00, 261.63] }, // F
+    { bass: 130.81, notes: [196.00, 261.63, 329.63] }, // C
+    { bass: 98.00,  notes: [196.00, 246.94, 293.66] }  // G
+  ];
+  let musicCtx = null;
+  let musicLoopTimer = null;
+  let musicPlaying = false;
+
+  function musicEnabled() {
+    return !!(state.music && state.music.enabled);
+  }
+
+  function ensureMusicCtx() {
+    if (musicCtx && musicCtx.state === 'closed') musicCtx = null;
+    if (musicCtx) return musicCtx;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      const ctx = new AC();
+      const master = ctx.createGain();
+      master.gain.value = 0.34;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 2400;
+      filter.Q.value = 0.6;
+      const delay = ctx.createDelay(1);
+      delay.delayTime.value = 0.31;
+      const feedback = ctx.createGain();
+      feedback.gain.value = 0.2;
+      const wet = ctx.createGain();
+      wet.gain.value = 0.18;
+      filter.connect(master);
+      filter.connect(delay);
+      delay.connect(feedback);
+      feedback.connect(delay);
+      delay.connect(wet);
+      wet.connect(master);
+      master.connect(ctx.destination);
+      ctx._musicInput = filter;
+      musicCtx = ctx;
+    } catch (e) {
+      musicCtx = null;
+    }
+    return musicCtx;
+  }
+
+  function musicTone(freq, start, dur, volume, type) {
+    const ctx = musicCtx;
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, start);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), start + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    osc.connect(gain);
+    gain.connect(ctx._musicInput);
+    osc.start(start);
+    osc.stop(start + dur + 0.05);
+    osc.onended = () => { try { gain.disconnect(); } catch (e) {} };
+  }
+
+  function musicPad(freq, start, dur, volume, type, detune) {
+    const ctx = musicCtx;
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, start);
+    osc.detune.value = detune || 0;
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(volume, start + 1.1);
+    gain.gain.linearRampToValueAtTime(0.0001, start + dur + 0.5);
+    osc.connect(gain);
+    gain.connect(ctx._musicInput);
+    osc.start(start);
+    osc.stop(start + dur + 0.55);
+    osc.onended = () => { try { gain.disconnect(); } catch (e) {} };
+  }
+
+  function scheduleMusicLoop() {
+    if (!musicCtx || !musicPlaying) return;
+    const start = musicCtx.currentTime + 0.08;
+    const beat = 0.72;
+    const chordLen = beat * 4;
+    MUSIC_CHORDS.forEach((chord, ci) => {
+      const t0 = start + ci * chordLen;
+      chord.notes.forEach((freq, i) => {
+        musicPad(freq / 2, t0, chordLen, i === 0 ? 0.04 : 0.03, i === 0 ? 'sine' : 'triangle', (i - 1) * 5);
+      });
+      musicTone(chord.bass, t0, chordLen * 0.9, 0.07, 'sine');
+      for (let step = 0; step < 4; step++) {
+        musicTone(chord.notes[step % chord.notes.length], t0 + step * (chordLen / 4), 0.85, 0.028, 'triangle');
+      }
+    });
+    const loopMs = Math.max(800, (chordLen * MUSIC_CHORDS.length - 0.5) * 1000);
+    musicLoopTimer = setTimeout(scheduleMusicLoop, loopMs);
+  }
+
+  function renderMusicButton() {
+    const btn = $('musicBtn');
+    if (!btn) return;
+    const on = musicEnabled();
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.textContent = on ? '🎵' : '🔇';
+    btn.title = on ? 'Выключить мелодию' : 'Включить мелодию';
+    btn.setAttribute('aria-label', on ? 'Выключить фоновую музыку' : 'Включить фоновую музыку');
+  }
+
+  function startMusic() {
+    if (!musicEnabled() || musicPlaying) return;
+    const ctx = ensureMusicCtx();
+    if (!ctx) return;
+    const begin = () => {
+      if (musicPlaying || !musicEnabled()) return;
+      musicPlaying = true;
+      renderMusicButton();
+      scheduleMusicLoop();
+    };
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(begin).catch(() => {});
+    } else {
+      begin();
+    }
+  }
+
+  function stopMusic() {
+    musicPlaying = false;
+    if (musicLoopTimer) {
+      clearTimeout(musicLoopTimer);
+      musicLoopTimer = null;
+    }
+    const ctx = musicCtx;
+    musicCtx = null;
+    if (ctx) {
+      try { ctx.close(); } catch (e) {}
+    }
+    renderMusicButton();
+  }
+
+  function toggleMusic() {
+    state.music = state.music || {};
+    state.music.enabled = !state.music.enabled;
+    saveState();
+    if (state.music.enabled) startMusic();
+    else stopMusic();
+    renderMusicButton();
+    showToast(state.music.enabled ? 'Мелодия включена' : 'Мелодия выключена');
+  }
+
+  function setupMusic() {
+    renderMusicButton();
+    if ($('musicBtn')) $('musicBtn').addEventListener('click', toggleMusic);
+    const tryStart = () => {
+      if (musicEnabled() && !musicPlaying) startMusic();
+    };
+    // Автозапуск браузер разрешает только после касания — ждём первое действие
+    window.addEventListener('pointerdown', tryStart, { passive: true });
+    window.addEventListener('keydown', tryStart);
+    tryStart();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        if (musicPlaying) stopMusic();
+      } else if (musicEnabled()) {
+        startMusic();
+      }
+    });
+  }
+
+  // ---------------- Запуск ----------------
+  function init() {
+    if (!storageOk) showToast('Хранилище браузера недоступно — данные могут не сохраниться');
+    pickInitialDay();
+    renderAll();
+    setupMusic();
+    updatePermissionUI();
+    handleShareHash();
+    window.addEventListener('hashchange', handleShareHash);
+
+    // обновление статусов «сейчас/далее» и смена дня
+    setInterval(() => {
+      const today = toISODate(new Date());
+      if (today !== lastToday) {
+        lastToday = today;
+        selectedDay = dayIndex(new Date());
+      }
+      updateHeader();
+      if (currentTab === 'schedule') renderSchedule();
+    }, 30000);
+
+    // проверка напоминаний
+    checkReminders();
+    setInterval(checkReminders, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        checkReminders();
+        updatePermissionUI();
+      }
+    });
+  }
+
+  init();
+})();
