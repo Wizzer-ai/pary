@@ -1,0 +1,337 @@
+package com.wizzer.pary;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.AlertDialog;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Toast;
+
+public class MainActivity extends Activity {
+
+    private static final String APP_URL = "https://wizzer-ai.github.io/pary/";
+    private static final int REQ_FILE = 1001;
+    private static final int REQ_NOTIFICATIONS = 1002;
+
+    private WebView webView;
+    private ValueCallback<Uri[]> fileCallback;
+    private boolean notificationAsked = false;
+    private boolean exactAlarmAsked = false;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        NotificationHelper.ensureChannel(this);
+
+        webView = new WebView(this);
+        setContentView(webView, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setUseWideViewPort(true);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (Build.VERSION.SDK_INT >= 26) {
+            settings.setSafeBrowsingEnabled(true);
+        }
+
+        webView.addJavascriptInterface(new NativeBridge(), "ParyNative");
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return handleUrl(request.getUrl());
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                view.evaluateJavascript(
+                        "window.__parySyncNative && window.__parySyncNative(true);" +
+                        "window.__paryUpdateNativeStatus && window.__paryUpdateNativeStatus();",
+                        null);
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    Toast.makeText(MainActivity.this,
+                            "Нет интернета — проверьте подключение. Напоминания продолжат приходить.",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (fileCallback != null) {
+                    fileCallback.onReceiveValue(null);
+                }
+                fileCallback = callback;
+                try {
+                    Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    startActivityForResult(Intent.createChooser(intent, "Выберите файл"), REQ_FILE);
+                    return true;
+                } catch (Exception e) {
+                    fileCallback = null;
+                    return false;
+                }
+            }
+        });
+
+        webView.loadUrl(APP_URL);
+        askNotificationPermission();
+    }
+
+    private boolean handleUrl(Uri uri) {
+        if (uri == null) return false;
+        String scheme = uri.getScheme();
+        if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+            String host = uri.getHost();
+            if ("wizzer-ai.github.io".equalsIgnoreCase(host)) {
+                return false;
+            }
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Exception ignored) {}
+            return true;
+        }
+        if ("mailto".equalsIgnoreCase(scheme) || "tel".equalsIgnoreCase(scheme)) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, uri));
+            } catch (Exception ignored) {}
+            return true;
+        }
+        return false;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            if (fileCallback == null) return;
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                if (data.getClipData() != null) {
+                    int count = data.getClipData().getItemCount();
+                    results = new Uri[count];
+                    for (int i = 0; i < count; i++) {
+                        results[i] = data.getClipData().getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            fileCallback.onReceiveValue(results);
+            fileCallback = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private boolean hasNotificationPermission() {
+        return Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean askNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33 && !notificationAsked && !hasNotificationPermission()) {
+            notificationAsked = true;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+            return true;
+        }
+        return false;
+    }
+
+    private void maybeAskExactAlarm() {
+        if (Build.VERSION.SDK_INT < 31 || exactAlarmAsked) return;
+        AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+        if (am == null || am.canScheduleExactAlarms()) return;
+        exactAlarmAsked = true;
+        android.content.SharedPreferences prefs = getSharedPreferences("pary_native", MODE_PRIVATE);
+        if (prefs.getBoolean("exact_asked", false)) return;
+        prefs.edit().putBoolean("exact_asked", true).apply();
+        new AlertDialog.Builder(this)
+                .setTitle("Точные напоминания")
+                .setMessage("Чтобы уведомления приходили вовремя, разрешите приложению точные будильники.")
+                .setPositiveButton("Разрешить", (dialog, which) -> openExactAlarmSettings())
+                .setNegativeButton("Позже", null)
+                .show();
+    }
+
+    private void openExactAlarmSettings() {
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {}
+        }
+        openAppSettings();
+    }
+
+    private void openAppSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception ignored) {}
+    }
+
+    private void openAutostartSettings() {
+        try {
+            Intent intent = new Intent();
+            intent.setComponent(new ComponentName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.autostart.AutoStartManagementActivity"));
+            startActivity(intent);
+        } catch (Exception e) {
+            openAppSettings();
+        }
+    }
+
+    private void openBatterySettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        } catch (Exception e) {
+            openAppSettings();
+        }
+    }
+
+    private void updateJsStatus() {
+        if (webView == null) return;
+        webView.postDelayed(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(
+                        "window.__paryUpdateNativeStatus && window.__paryUpdateNativeStatus();", null);
+            }
+        }, 400);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFICATIONS) {
+            ReminderScheduler.rescheduleSaved(this);
+            maybeAskExactAlarm();
+            updateJsStatus();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) webView.onResume();
+        ReminderScheduler.rescheduleSaved(this);
+        updateJsStatus();
+    }
+
+    @Override
+    protected void onPause() {
+        if (webView != null) webView.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (webView != null) {
+            webView.removeJavascriptInterface("ParyNative");
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) {
+            webView.goBack();
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    public class NativeBridge {
+
+        @JavascriptInterface
+        public void setReminders(String json) {
+            ReminderScheduler.saveAndSchedule(MainActivity.this, json);
+        }
+
+        @JavascriptInterface
+        public void requestPermissions() {
+            runOnUiThread(() -> {
+                boolean asked = askNotificationPermission();
+                if (!asked) maybeAskExactAlarm();
+            });
+        }
+
+        @JavascriptInterface
+        public void testNotification(int seconds) {
+            ReminderScheduler.scheduleTest(MainActivity.this, seconds);
+        }
+
+        @JavascriptInterface
+        public String getStatus() {
+            boolean notifications = hasNotificationPermission();
+            boolean exact = true;
+            if (Build.VERSION.SDK_INT >= 31) {
+                AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                exact = am != null && am.canScheduleExactAlarms();
+            }
+            return "{\"notifications\":" + notifications + ",\"exact\":" + exact + "}";
+        }
+
+        @JavascriptInterface
+        public void openAppSettings() {
+            runOnUiThread(MainActivity.this::openAppSettings);
+        }
+
+        @JavascriptInterface
+        public void openExactAlarmSettings() {
+            runOnUiThread(MainActivity.this::openExactAlarmSettings);
+        }
+
+        @JavascriptInterface
+        public void openAutostartSettings() {
+            runOnUiThread(MainActivity.this::openAutostartSettings);
+        }
+
+        @JavascriptInterface
+        public void openBatterySettings() {
+            runOnUiThread(MainActivity.this::openBatterySettings);
+        }
+
+        @JavascriptInterface
+        public String getVersion() {
+            return "1.0";
+        }
+    }
+}
