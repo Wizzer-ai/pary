@@ -110,6 +110,7 @@
         debts: [],
         teachers,
         parity: 'even',
+        uiScale: 100,
         music: { enabled: true },
         notifications: defaultNotifications()
       };
@@ -123,6 +124,7 @@
       debts: [],
       teachers: [],
       parity: 'even',
+      uiScale: 100,
       music: { enabled: true },
       notifications: defaultNotifications()
     };
@@ -207,6 +209,7 @@
       debts: Array.isArray(raw.debts) ? raw.debts.map(normalizeDebt) : [],
       teachers: Array.isArray(raw.teachers) ? raw.teachers.map(normalizeTeacher).filter((t) => t.name) : [],
       parity: raw.parity === 'odd' ? 'odd' : 'even',
+      uiScale: clampInt(raw.uiScale, 80, 130, 100),
       music: {
         enabled: raw.music && typeof raw.music === 'object' ? raw.music.enabled !== false : true
       },
@@ -649,7 +652,18 @@
       .map((t) => `<option value="${esc(t.name)}"></option>`).join('');
   }
 
+  function applyUiScale() {
+    const scale = clampInt(state.uiScale, 80, 130, 100);
+    const root = document.documentElement;
+    if (root && root.style) root.style.zoom = String(scale / 100);
+    const label = $('uiScaleValue');
+    if (label) label.textContent = scale + '%';
+    const range = $('uiScaleRange');
+    if (range && String(range.value) !== String(scale)) range.value = String(scale);
+  }
+
   function renderAll() {
+    applyUiScale();
     updateHeader();
     renderSchedule();
     renderDebts();
@@ -1012,6 +1026,21 @@
   // Компактный формат ссылки (v: 2): классы — короткие массивы, время — минуты,
   // преподаватели без дней приёма/кабинета не дублируются (они и так есть в парах).
   // Понимает и старый формат v: 1 (объекты), чтобы прежние ссылки не ломались.
+  function shareSignature(classes) {
+    let h = 2166136261;
+    const push = (str) => {
+      const text = String(str || '');
+      for (let i = 0; i < text.length; i++) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+    };
+    (classes || []).forEach((c) => {
+      push([c.subject, c.day, c.start, c.end, c.room || '', c.teacher || '', c.parity || 'all'].join('|'));
+    });
+    return (h >>> 0).toString(36);
+  }
+
   function buildSharePayload() {
     const sched = activeSchedule();
     const classes = (sched.classes || []).map((c) => [
@@ -1034,7 +1063,28 @@
         t.room || '',
         (t.presence || []).map((p) => [p.date, p.start || '', p.end || ''])
       ]);
-    const payload = { v: 2, k: 'pary-share', n: sched.name, c: classes };
+    const payload = { v: 3, k: 'pary-share' };
+    const preset = presetData();
+    let presetShare = false;
+    if (preset && Array.isArray(preset.classes) && preset.classes.length === classes.length) {
+      const presetClasses = preset.classes.map((c) => normalizeClass(c));
+      const same = presetClasses.every((c, i) => {
+        const a = classes[i];
+        return a[0] === c.subject && a[1] === c.day &&
+          a[2] === timeToMin(c.start) && a[3] === timeToMin(c.end) &&
+          a[4] === c.room && a[5] === c.teacher && a[6] === (c.parity === 'even' ? 1 : c.parity === 'odd' ? 2 : 0);
+      });
+      if (same) {
+        presetShare = true;
+        payload.p = presetVersion();
+        payload.ph = shareSignature(presetClasses);
+        if (sched.name !== String(preset.scheduleName || '')) payload.n = sched.name;
+      }
+    }
+    if (!presetShare) {
+      payload.n = sched.name;
+      payload.c = classes;
+    }
     if (teachers.length) payload.t = teachers;
     return payload;
   }
@@ -1047,9 +1097,18 @@
 
   function validateSharePayload(payload) {
     if (!payload || typeof payload !== 'object') return null;
-    if (payload.k !== 'pary-share' || !Array.isArray(payload.c)) return null;
+    if (payload.k !== 'pary-share') return null;
     const classes = [];
-    for (const c of payload.c) {
+    let presetName = '';
+    if (!Array.isArray(payload.c) && payload.p) {
+      const preset = presetData();
+      if (!preset || Number(payload.p) !== presetVersion()) return null;
+      const presetClasses = preset.classes.map((c) => normalizeClass(c));
+      if (payload.ph && payload.ph !== shareSignature(presetClasses)) return null;
+      presetClasses.forEach((c) => classes.push({ ...c, id: uid() }));
+      presetName = String(preset.scheduleName || '').trim();
+    } else if (Array.isArray(payload.c)) {
+      for (const c of payload.c) {
       let subject = '', day = 0, start = '09:00', end = '10:30', room = '', teacher = '', parity = 'all';
       if (Array.isArray(c)) {
         subject = String(c[0] || '').trim();
@@ -1083,6 +1142,9 @@
         teacher: teacher.slice(0, 160),
         parity
       });
+      }
+    } else {
+      return null;
     }
 
     const byName = new Map();
@@ -1136,7 +1198,7 @@
       if (c.teacher && !byName.has(norm(c.teacher))) addTeacher(c.teacher, '', []);
     }
     const teachers = [...byName.values()];
-    const name = String(payload.name || payload.n || '').trim().slice(0, 80) || 'Поделённое расписание';
+    const name = String(payload.name || payload.n || presetName || '').trim().slice(0, 80) || 'Поделённое расписание';
     return { name, classes, teachers };
   }
 
@@ -1186,8 +1248,8 @@
     } else {
       code = 'j' + bytesToB64url(bytes);
     }
-    const base = location.href.split('#')[0];
-    return base + '#share=' + code;
+    const base = location.href.split('#')[0].replace(/index\.html$/, '');
+    return base + '#s=' + code;
   }
   async function decodeShareCode(code) {
     if (!code || code.length < 2) throw new Error('empty');
@@ -1295,8 +1357,10 @@
 
   async function handleShareHash() {
     const hash = location.hash || '';
-    if (!hash.startsWith('#share=')) return;
-    const code = hash.slice('#share='.length);
+    let code = '';
+    if (hash.startsWith('#share=')) code = hash.slice('#share='.length);
+    else if (hash.startsWith('#s=')) code = hash.slice('#s='.length);
+    else return;
     clearHashQuietly();
     try {
       const payload = await decodeShareCode(code);
@@ -1485,6 +1549,7 @@
     }
   }
   function renderSettings() {
+    applyUiScale();
     const n = state.notifications;
     $('notifyEnabled').checked = !!n.enabled;
     $('notifySound').checked = !!n.sound;
@@ -1504,6 +1569,8 @@
     updatePermissionUI();
   }
   function readSettingsFromUI() {
+    state.uiScale = clampInt($('uiScaleRange').value, 80, 130, 100);
+    applyUiScale();
     const n = state.notifications;
     n.enabled = $('notifyEnabled').checked;
     n.sound = $('notifySound').checked;
@@ -1532,6 +1599,16 @@
   });
   $('settingsDialog').addEventListener('change', (e) => {
     if (e.target && ['INPUT', 'SELECT'].includes(e.target.tagName)) readSettingsFromUI();
+  });
+  $('uiScaleRange').addEventListener('input', () => {
+    state.uiScale = clampInt($('uiScaleRange').value, 80, 130, 100);
+    applyUiScale();
+  });
+  $('uiScaleResetBtn').addEventListener('click', () => {
+    state.uiScale = 100;
+    saveState();
+    applyUiScale();
+    showToast('Масштаб сброшен на 100%');
   });
   $('requestNotifyBtn').addEventListener('click', async () => {
     if (typeof Notification === 'undefined') return showToast('Браузер не поддерживает уведомления');
