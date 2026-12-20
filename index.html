@@ -476,6 +476,23 @@
         <button type="button" class="btn btn-outline btn-block" id="testNotifyBtn">🔔 Проверить уведомление</button>
       </section>
 
+      <section class="settings-section" id="nativeNotifySection" hidden>
+        <h3>Фоновые уведомления (приложение)</h3>
+        <p class="muted small">В установленном приложении напоминания приходят, даже когда оно закрыто. На Xiaomi/Redmi дополнительно включите автозапуск и снимите ограничения батареи.</p>
+        <p class="muted small" id="nativeNotifyStatus"></p>
+        <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
+        <button type="button" class="btn btn-ghost btn-block" id="nativeExactAlarmBtn">⏰ Точные будильники</button>
+        <button type="button" class="btn btn-ghost btn-block" id="nativeAppSettingsBtn">⚙️ Разрешения приложения</button>
+        <button type="button" class="btn btn-ghost btn-block" id="nativeAutostartBtn">🚀 Автозапуск (Xiaomi)</button>
+        <button type="button" class="btn btn-ghost btn-block" id="nativeBatteryBtn">🔋 Батарея без ограничений</button>
+      </section>
+
+      <section class="settings-section" id="apkDownloadSection">
+        <h3>Приложение для Android</h3>
+        <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто.</p>
+        <a class="btn btn-primary btn-block" href="https://github.com/Wizzer-ai/pary/releases/tag/apk-latest" target="_blank" rel="noopener">📥 Скачать APK</a>
+      </section>
+
       <section class="settings-section">
         <h3>Данные</h3>
         <p class="muted small">Экспорт и шаринг содержат только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
