@@ -290,6 +290,7 @@
         showToast('Не удалось сохранить данные в браузере');
       }
     }
+    scheduleNativeSync();
   }
 
   function activeSchedule() {
@@ -1586,7 +1587,8 @@
     showBanner(title, body);
     beep();
     try {
-      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && window.isSecureContext) {
+      // В APK системные уведомления показывает нативный планировщик — не дублируем
+      if (!window.ParyNative && typeof Notification !== 'undefined' && Notification.permission === 'granted' && window.isSecureContext) {
         const n = new Notification(title, {
           body, tag,
           icon: 'icons/icon-192.png',
@@ -1665,6 +1667,197 @@
   function saveFired(fired) {
     try { localStorage.setItem(FIRED_KEY, JSON.stringify(fired)); } catch (e) {}
   }
+
+  // ---------------- Фоновые напоминания для APK ----------------
+  // План на 14 дней вперёд: нативный планировщик Android показывает уведомления,
+  // даже когда приложение закрыто. В обычном браузере эти функции не используются.
+  function dateParity(d) {
+    const today = startOfDay(new Date());
+    const monday = addDays(today, -dayIndex(today));
+    const dMonday = addDays(startOfDay(d), -dayIndex(d));
+    const weeks = Math.round((dMonday.getTime() - monday.getTime()) / (7 * 86400000));
+    const base = state.parity === 'odd' ? 1 : 0;
+    return ((((base + weeks) % 2) + 2) % 2) === 0 ? 'even' : 'odd';
+  }
+
+  function classesForDate(d) {
+    const day = dayIndex(d);
+    const parity = dateParity(d);
+    return (activeSchedule().classes || [])
+      .filter((c) => c.day === day && (c.parity === 'all' || c.parity === parity))
+      .sort((a, b) => (timeToMin(a.start) || 0) - (timeToMin(b.start) || 0) || (timeToMin(a.end) || 0) - (timeToMin(b.end) || 0));
+  }
+
+  function presenceForDate(d) {
+    const iso = toISODate(d);
+    const out = [];
+    (state.teachers || []).forEach((t) => {
+      (t.presence || []).forEach((p) => {
+        if (p.date === iso) out.push({ teacher: t, presence: p });
+      });
+    });
+    return out.sort((a, b) => (timeToMin(a.presence.start) ?? 1440) - (timeToMin(b.presence.start) ?? 1440));
+  }
+
+  function buildMorningTextFor(d) {
+    const classes = classesForDate(d);
+    const debts = openDebts();
+    const pres = presenceForDate(d);
+    const lines = [];
+    if (classes.length) {
+      lines.push(`Пары: ${classes.map((c) => `${c.start} ${c.subject}${c.room ? ' (каб. ' + c.room + ')' : ''}`).join('; ')}`);
+    } else {
+      lines.push('Пар сегодня нет.');
+    }
+    if (debts.length) lines.push(`Открытых долгов: ${debts.length}.`);
+    if (pres.length) lines.push(`Принимают сегодня: ${pres.map((x) => presenceLine(x.teacher, x.presence)).join('; ')}`);
+    return lines.join('\n');
+  }
+
+  function buildAfter4TextFor(d) {
+    const debts = openDebts();
+    const pres = presenceForDate(d);
+    const lines = [];
+    if (debts.length) {
+      lines.push('Долги: ' + debts.slice(0, 4).map((d2) => `${d2.subject}${d2.what ? ' — ' + d2.what : ''}${d2.teacher ? ' (' + shortName(d2.teacher) + ')' : ''}`).join('; ') + (debts.length > 4 ? `; и ещё ${debts.length - 4}` : ''));
+    } else {
+      lines.push('Открытых долгов нет 🎉');
+    }
+    if (pres.length) lines.push('Сегодня принимают: ' + pres.map((x) => presenceLine(x.teacher, x.presence)).join('; '));
+    return lines.join('\n');
+  }
+
+  function buildReminderPlan(days) {
+    const n = state.notifications;
+    const out = [];
+    if (!n || !n.enabled) return out;
+    const now = Date.now();
+    const start = startOfDay(new Date());
+    const horizon = Math.max(1, Math.min(30, days || 14));
+    const push = (id, at, title, body) => {
+      if (!Number.isFinite(at) || at <= now + 15000) return;
+      out.push({ id, at, title, body: String(body || '').slice(0, 1500) });
+    };
+    for (let i = 0; i < horizon; i++) {
+      const d = addDays(start, i);
+      const iso = toISODate(d);
+      const day = dayIndex(d);
+      const midnight = d.getTime();
+
+      if (n.morning && n.morning.enabled && n.morning.days.includes(day)) {
+        const t = timeToMin(n.morning.time);
+        if (t != null) {
+          push(`morning:${iso}`, midnight + t * 60000, 'Доброе утро! Расписание на сегодня', buildMorningTextFor(d));
+        }
+      }
+
+      if (n.after4 && n.after4.enabled && n.after4.days.includes(day)) {
+        const classes = classesForDate(d);
+        if (classes.length >= 4) {
+          const end = timeToMin(classes[3].end);
+          if (end != null) push(`after4:${iso}`, midnight + end * 60000, 'После 4-й пары', buildAfter4TextFor(d));
+        } else if (n.after4.fallbackEnabled) {
+          const t = timeToMin(n.after4.fallbackTime);
+          if (t != null) push(`after4:${iso}`, midnight + t * 60000, 'Пора проверить долги', buildAfter4TextFor(d));
+        }
+      }
+
+      if (n.beforeClass && n.beforeClass.enabled && n.beforeClass.days.includes(day)) {
+        classesForDate(d).forEach((c) => {
+          const startMin = timeToMin(c.start);
+          if (startMin == null) return;
+          const at = midnight + (startMin - n.beforeClass.minutes) * 60000;
+          push(`class:${iso}:${c.id}`, at, 'Скоро пара', buildBeforeClassText(c, n.beforeClass.minutes));
+        });
+      }
+
+      if (n.beforePresence && n.beforePresence.enabled && n.beforePresence.days.includes(day)) {
+        presenceForDate(d).forEach(({ teacher, presence }) => {
+          if (!presence.start) return;
+          const startMin = timeToMin(presence.start);
+          if (startMin == null) return;
+          const at = midnight + (startMin - n.beforePresence.minutes) * 60000;
+          const time = `${presence.start}${presence.end ? '–' + presence.end : ''}`;
+          push(`presence:${iso}:${teacher.id}:${presence.id}`, at, 'Скоро приём преподавателя',
+            `${teacher.name} принимает сегодня ${time}${teacher.room ? ' · каб. ' + teacher.room : ''}`);
+        });
+      }
+    }
+    out.sort((a, b) => a.at - b.at);
+    return out.slice(0, 200);
+  }
+
+  let nativeSyncTimer = null;
+
+  function syncNativeReminders(immediate) {
+    if (!window.ParyNative || typeof window.ParyNative.setReminders !== 'function') return;
+    const run = () => {
+      nativeSyncTimer = null;
+      try {
+        const plan = { version: 1, generatedAt: Date.now(), reminders: buildReminderPlan(30) };
+        window.ParyNative.setReminders(JSON.stringify(plan));
+      } catch (e) {}
+    };
+    if (immediate) {
+      if (nativeSyncTimer) clearTimeout(nativeSyncTimer);
+      run();
+      return;
+    }
+    if (nativeSyncTimer) clearTimeout(nativeSyncTimer);
+    nativeSyncTimer = setTimeout(run, 500);
+  }
+
+  function scheduleNativeSync() {
+    if (!window.ParyNative) return;
+    syncNativeReminders(false);
+  }
+
+  function updateNativeStatus() {
+    if (!window.ParyNative || typeof window.ParyNative.getStatus !== 'function') return;
+    const el = $('nativeNotifyStatus');
+    if (!el) return;
+    try {
+      const st = JSON.parse(window.ParyNative.getStatus());
+      const parts = [
+        st.notifications ? 'Уведомления: разрешены ✅' : 'Уведомления: не разрешены ❌',
+        st.exact ? 'Точные будильники: разрешены ✅' : 'Точные будильники: не разрешены ❌'
+      ];
+      el.textContent = parts.join(' · ');
+      el.className = 'muted small' + (st.notifications && st.exact ? '' : ' native-warn');
+    } catch (e) {}
+  }
+
+  function setupNative() {
+    if (!window.ParyNative) return;
+    const section = $('nativeNotifySection');
+    if (section) section.hidden = false;
+    const dl = $('apkDownloadSection');
+    if (dl) dl.hidden = true;
+    const testBtn = $('nativeTestBtn');
+    if (testBtn) testBtn.addEventListener('click', () => {
+      try {
+        window.ParyNative.testNotification(60);
+        showToast('Уведомление придёт через минуту — можно закрыть приложение');
+      } catch (e) {}
+    });
+    const bind = (id, method) => {
+      const el = $(id);
+      if (el) el.addEventListener('click', () => {
+        try { window.ParyNative[method](); } catch (e) {}
+      });
+    };
+    bind('nativeExactAlarmBtn', 'openExactAlarmSettings');
+    bind('nativeAppSettingsBtn', 'openAppSettings');
+    bind('nativeAutostartBtn', 'openAutostartSettings');
+    bind('nativeBatteryBtn', 'openBatterySettings');
+    try { window.ParyNative.requestPermissions(); } catch (e) {}
+    updateNativeStatus();
+    syncNativeReminders(true);
+  }
+
+  window.__parySyncNative = (immediate) => syncNativeReminders(immediate !== false);
+  window.__paryUpdateNativeStatus = updateNativeStatus;
+  window.__paryBuildReminderPlan = buildReminderPlan;
 
   function checkReminders() {
     const n = state.notifications;
@@ -2014,6 +2207,7 @@
     pickInitialDay();
     renderAll();
     setupMusic();
+    setupNative();
     updatePermissionUI();
     handleShareHash();
     window.addEventListener('hashchange', handleShareHash);
@@ -2036,6 +2230,8 @@
       if (document.visibilityState === 'visible') {
         checkReminders();
         updatePermissionUI();
+        updateNativeStatus();
+        syncNativeReminders(false);
       }
     });
   }
