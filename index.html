@@ -490,7 +490,16 @@
       <section class="settings-section" id="apkDownloadSection">
         <h3>Приложение для Android</h3>
         <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто.</p>
-        <a class="btn btn-primary btn-block" href="https://github.com/Wizzer-ai/pary/releases/tag/apk-latest" target="_blank" rel="noopener">📥 Скачать APK</a>
+        <a class="btn btn-primary btn-block" href="apk/" target="_blank" rel="noopener">📥 Скачать APK</a>
+      </section>
+
+      <section class="settings-section">
+        <h3>Внешний вид</h3>
+        <p class="muted small">Масштаб интерфейса: <b id="uiScaleValue">100%</b>. Если текст кажется слишком крупным или мелким, подстройте под себя.</p>
+        <div class="ui-scale-row">
+          <input type="range" id="uiScaleRange" min="80" max="130" step="5" value="100" aria-label="Масштаб интерфейса">
+          <button type="button" class="btn btn-ghost btn-sm" id="uiScaleResetBtn">100%</button>
+        </div>
       </section>
 
       <section class="settings-section">
