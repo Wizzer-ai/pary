@@ -1,0 +1,499 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="description" content="Расписание пар студента: пары, долги, преподаватели и напоминания. Работает офлайн в браузере.">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Пары">
+  <title>Пары — расписание студента</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="topbar-title">
+        <div class="eyebrow" id="todayLabel">Сегодня</div>
+        <h1>Пары</h1>
+      </div>
+      <div class="top-actions">
+        <div class="parity-switch" role="group" aria-label="Текущая неделя">
+          <button type="button" class="parity-btn" data-parity="even">Чётная</button>
+          <button type="button" class="parity-btn" data-parity="odd">Нечётная</button>
+        </div>
+        <button type="button" class="icon-btn" id="musicBtn" aria-label="Фоновая музыка" aria-pressed="true" title="Выключить мелодию">🎵</button>
+        <button type="button" class="icon-btn" id="openSettingsBtn" aria-label="Настройки" title="Настройки">⚙️</button>
+      </div>
+    </header>
+
+    <main id="main">
+      <!-- ================= РАСПИСАНИЕ ================= -->
+      <section id="tab-schedule" class="tab-panel" data-tab="schedule" aria-label="Расписание">
+        <div class="schedule-toolbar">
+          <label class="select-wrap">
+            <span class="sr-only">Выбрать расписание</span>
+            <select id="scheduleSelect" aria-label="Выбрать расписание"></select>
+          </label>
+          <button id="newScheduleBtn" class="btn btn-ghost btn-sm" type="button" title="Создать новое расписание">＋ Новое</button>
+          <button id="scheduleMenuBtn" class="icon-btn" type="button" aria-label="Меню расписания" title="Меню расписания">⋯</button>
+        </div>
+
+        <div class="weekdays" id="weekdayStrip" role="tablist" aria-label="Дни недели"></div>
+
+        <div class="day-heading">
+          <div>
+            <h2 id="dayHeading">Сегодня</h2>
+            <span id="daySub" class="muted"></span>
+          </div>
+          <span id="dayParityBadge" class="pill pill-primary"></span>
+        </div>
+
+        <div id="scheduleNotice" class="notice" hidden></div>
+        <div id="classList" class="card-list"></div>
+
+        <div class="empty" id="classEmpty" hidden>
+          <div class="empty-emoji">📅</div>
+          <h3>На этот день пар пока нет</h3>
+          <p>Добавьте пару вручную или загрузите пример, чтобы посмотреть, как всё выглядит.</p>
+          <div class="empty-actions">
+            <button class="btn btn-primary" type="button" id="addClassEmptyBtn">＋ Добавить пару</button>
+            <button class="btn btn-ghost" type="button" id="loadDemoBtn">Загрузить пример</button>
+          </div>
+        </div>
+
+        <div class="schedule-footer">
+          <button class="btn btn-primary btn-block" id="addClassBtn" type="button" hidden>＋ Добавить пару</button>
+          <button class="btn btn-outline btn-block" id="shareBtn" type="button">🔗 Поделиться расписанием (ссылка / QR)</button>
+        </div>
+      </section>
+
+      <!-- ================= ДОЛГИ ================= -->
+      <section id="tab-debts" class="tab-panel" data-tab="debts" aria-label="Долги" hidden>
+        <div class="section-head">
+          <div>
+            <h2>Долги</h2>
+            <p class="muted">Что нужно сдать и когда</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="addDebtBtn" type="button">＋ Долг</button>
+        </div>
+
+        <div class="stats-row" id="debtStats"></div>
+        <div id="debtList" class="card-list"></div>
+
+        <div class="empty" id="debtEmpty" hidden>
+          <div class="empty-emoji">🎉</div>
+          <h3>Долгов нет</h3>
+          <p>Добавьте долг, чтобы не забыть сдать его преподавателю.</p>
+          <button class="btn btn-primary" type="button" id="addDebtEmptyBtn">＋ Добавить долг</button>
+        </div>
+      </section>
+
+      <!-- ================= ПРЕПОДАВАТЕЛИ ================= -->
+      <section id="tab-teachers" class="tab-panel" data-tab="teachers" aria-label="Преподаватели" hidden>
+        <div class="section-head">
+          <div>
+            <h2>Преподаватели</h2>
+            <p class="muted">ФИО, кабинет, телефон и дни приёма</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="addTeacherBtn" type="button">＋ Преподаватель</button>
+        </div>
+
+        <div class="search-wrap">
+          <span aria-hidden="true">🔎</span>
+          <input type="search" id="teacherSearch" placeholder="Поиск по ФИО или кабинету" autocomplete="off">
+        </div>
+
+        <div id="teacherList" class="card-list"></div>
+
+        <div class="empty" id="teacherEmpty" hidden>
+          <div class="empty-emoji">👩‍🏫</div>
+          <h3>Преподавателей пока нет</h3>
+          <p>Добавьте преподавателя: ФИО, кабинет и телефон — и отмечайте дни, когда он принимает.</p>
+          <button class="btn btn-primary" type="button" id="addTeacherEmptyBtn">＋ Добавить преподавателя</button>
+        </div>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Разделы">
+      <button type="button" class="nav-btn is-active" data-nav="schedule">
+        <span class="nav-icon" aria-hidden="true">🗓️</span>
+        <span>Расписание</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="debts">
+        <span class="nav-icon" aria-hidden="true">📌</span>
+        <span>Долги</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="teachers">
+        <span class="nav-icon" aria-hidden="true">👩‍🏫</span>
+        <span>Преподаватели</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Всплывающее напоминание внутри страницы -->
+  <div id="notifyBanner" class="notify-banner" role="alert" hidden>
+    <div class="notify-banner-body">
+      <strong id="notifyBannerTitle"></strong>
+      <div id="notifyBannerText"></div>
+    </div>
+    <button type="button" class="icon-btn" id="notifyBannerClose" aria-label="Закрыть уведомление">✕</button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- ================= ДИАЛОГ: ПАРА ================= -->
+  <dialog id="classDialog" class="sheet">
+    <form id="classForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="classDialogTitle">Добавить пару</h2>
+        <button type="button" class="icon-btn" data-close-dialog="classDialog" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sheet-body">
+        <input type="hidden" id="classId">
+        <label class="field">
+          <span>Предмет</span>
+          <input type="text" id="classSubject" required placeholder="Например, Математика" autocomplete="off">
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span>День недели</span>
+            <select id="classDay"></select>
+          </label>
+          <label class="field">
+            <span>Чётность</span>
+            <select id="classParity">
+              <option value="all">Каждую неделю</option>
+              <option value="even">Только чётная</option>
+              <option value="odd">Только нечётная</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Начало</span>
+            <input type="time" id="classStart" required value="09:00">
+          </label>
+          <label class="field">
+            <span>Конец</span>
+            <input type="time" id="classEnd" required value="10:30">
+          </label>
+          <label class="field">
+            <span>Кабинет</span>
+            <input type="text" id="classRoom" placeholder="Например, 305" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Преподаватель</span>
+            <input type="text" id="classTeacher" list="teacherNames" placeholder="ФИО преподавателя" autocomplete="off">
+          </label>
+        </div>
+        <p class="form-error" id="classError" hidden></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="classDialog">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: ДОЛГ ================= -->
+  <dialog id="debtDialog" class="sheet">
+    <form id="debtForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="debtDialogTitle">Добавить долг</h2>
+        <button type="button" class="icon-btn" data-close-dialog="debtDialog" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sheet-body">
+        <input type="hidden" id="debtId">
+        <label class="field">
+          <span>Предмет</span>
+          <input type="text" id="debtSubject" required placeholder="Например, История" autocomplete="off">
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span>Преподаватель</span>
+            <input type="text" id="debtTeacher" list="teacherNames" placeholder="ФИО преподавателя" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Что сдать</span>
+            <input type="text" id="debtWhat" placeholder="Зачёт, экзамен, работа…" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Дедлайн (необязательно)</span>
+            <input type="date" id="debtDeadline">
+          </label>
+          <label class="field">
+            <span>Статус</span>
+            <select id="debtStatus">
+              <option value="open">Не сдано</option>
+              <option value="done">Сдано</option>
+            </select>
+          </label>
+        </div>
+        <label class="field">
+          <span>Заметка</span>
+          <textarea id="debtNote" rows="2" placeholder="Например: взять допуск у лаборанта"></textarea>
+        </label>
+        <p class="form-error" id="debtError" hidden></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="debtDialog">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: ПРЕПОДАВАТЕЛЬ ================= -->
+  <dialog id="teacherDialog" class="sheet">
+    <form id="teacherForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="teacherDialogTitle">Добавить преподавателя</h2>
+        <button type="button" class="icon-btn" data-close-dialog="teacherDialog" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sheet-body">
+        <input type="hidden" id="teacherId">
+        <label class="field">
+          <span>ФИО</span>
+          <input type="text" id="teacherName" required placeholder="Иванов Иван Иванович" autocomplete="off">
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span>Кабинет</span>
+            <input type="text" id="teacherRoom" placeholder="Например, 210" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Телефон (если есть)</span>
+            <input type="tel" id="teacherPhone" placeholder="+998 90 000 00 00" autocomplete="off">
+          </label>
+        </div>
+        <label class="field">
+          <span>Заметка</span>
+          <textarea id="teacherNote" rows="2" placeholder="Например: принимать после 14:00"></textarea>
+        </label>
+
+        <div class="presence-block">
+          <div class="presence-head">
+            <div>
+              <strong>Когда принимает</strong>
+              <span class="muted small">Конкретные даты (дни присутствия)</span>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="addPresenceBtn">＋ Дата</button>
+          </div>
+          <div id="presenceRows" class="presence-rows"></div>
+          <p class="muted small" id="presenceHint">Можно не заполнять — добавите позже.</p>
+        </div>
+        <p class="form-error" id="teacherError" hidden></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="teacherDialog">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: РАСПИСАНИЕ (создать/переименовать) ================= -->
+  <dialog id="scheduleDialog" class="sheet">
+    <form id="scheduleForm" novalidate>
+      <div class="sheet-head">
+        <h2 id="scheduleDialogTitle">Новое расписание</h2>
+        <button type="button" class="icon-btn" data-close-dialog="scheduleDialog" aria-label="Закрыть">✕</button>
+      </div>
+      <div class="sheet-body">
+        <input type="hidden" id="scheduleId">
+        <label class="field">
+          <span>Название</span>
+          <input type="text" id="scheduleNameInput" required maxlength="80" placeholder="Например, Моя группа" autocomplete="off">
+        </label>
+        <p class="form-error" id="scheduleError" hidden></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn btn-ghost" data-close-dialog="scheduleDialog">Отмена</button>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: МЕНЮ РАСПИСАНИЯ ================= -->
+  <dialog id="scheduleMenuDialog" class="sheet">
+    <div class="sheet-head">
+      <h2>Расписание</h2>
+      <button type="button" class="icon-btn" data-close-dialog="scheduleMenuDialog" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="sheet-body menu-list">
+      <button type="button" class="menu-item" id="renameScheduleBtn">✏️ Переименовать</button>
+      <button type="button" class="menu-item" id="exportScheduleJsonBtn">⬇️ Экспорт JSON (расписание + дни приёма)</button>
+      <button type="button" class="menu-item" id="importJsonBtn">📥 Импорт JSON</button>
+      <button type="button" class="menu-item danger" id="deleteScheduleBtn">🗑 Удалить расписание</button>
+    </div>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: ПОДЕЛИТЬСЯ ================= -->
+  <dialog id="shareDialog" class="sheet">
+    <div class="sheet-head">
+      <h2 id="shareTitle">Поделиться расписанием</h2>
+      <button type="button" class="icon-btn" data-close-dialog="shareDialog" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="sheet-body">
+      <p class="muted small">В ссылку попадают только <strong>расписание</strong> и <strong>дни присутствия преподавателей</strong>. Долги, телефоны и заметки не передаются.</p>
+      <div class="qr-box" id="qrContainer" role="button" tabindex="0" aria-label="QR-код расписания. Нажмите, чтобы увеличить"></div>
+      <p class="muted small" id="qrHint" hidden>Нажмите на QR-код, чтобы увеличить.</p>
+      <p class="form-error" id="qrError" hidden></p>
+      <label class="field">
+        <span>Ссылка</span>
+        <textarea id="shareLink" rows="2" readonly spellcheck="false"></textarea>
+      </label>
+      <div class="share-actions">
+        <button type="button" class="btn btn-primary" id="copyLinkBtn">📋 Скопировать ссылку</button>
+        <button type="button" class="btn btn-outline" id="nativeShareBtn" hidden>📤 Поделиться…</button>
+      </div>
+      <div class="share-actions">
+        <button type="button" class="btn btn-ghost" id="downloadJsonBtn">⬇️ Скачать JSON</button>
+        <button type="button" class="btn btn-ghost" id="importJsonBtn2">📥 Импорт JSON</button>
+      </div>
+      <p class="muted small" id="shareLengthHint"></p>
+    </div>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: УВЕЛИЧЕННЫЙ QR ================= -->
+  <dialog id="qrZoomDialog" class="qr-zoom">
+    <button type="button" class="icon-btn" id="qrZoomClose" aria-label="Закрыть">✕</button>
+    <div id="qrZoomContainer" class="qr-zoom-box"></div>
+    <p class="muted small">Наведите камеру другого телефона на QR-код</p>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: ПРОСМОТР ПОДЕЛЁННОГО ================= -->
+  <dialog id="previewShareDialog" class="sheet">
+    <div class="sheet-head">
+      <h2>Вам поделились расписанием</h2>
+      <button type="button" class="icon-btn" id="previewShareCloseBtn" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div id="previewShareInfo" class="preview-share-info"></div>
+      <p class="muted small">Можно сохранить себе — появится копия в списке расписаний, а преподаватели и даты приёма добавятся в справочник.</p>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-ghost" id="previewShareCancelBtn">Не сохранять</button>
+      <button type="button" class="btn btn-primary" id="saveSharedBtn">💾 Сохранить себе</button>
+    </div>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: НАСТРОЙКИ ================= -->
+  <dialog id="settingsDialog" class="sheet sheet-wide">
+    <div class="sheet-head">
+      <h2>Настройки</h2>
+      <button type="button" class="icon-btn" data-close-dialog="settingsDialog" aria-label="Закрыть">✕</button>
+    </div>
+    <div class="sheet-body">
+      <section class="settings-section">
+        <h3>Уведомления</h3>
+        <div class="notice">
+          В браузере уведомления работают, пока вкладка открыта или приложение добавлено на главный экран. Надёжная работа при закрытом приложении появится в APK-версии.
+        </div>
+        <div class="permission-box">
+          <span id="notifyPermissionText">Разрешение на уведомления: не запрашивалось</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="requestNotifyBtn">Разрешить</button>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="notifyEnabled">
+          <span><strong>Включить напоминания</strong></span>
+        </label>
+
+        <!-- 07:50 -->
+        <div class="reminder-card" id="morningCard">
+          <div class="reminder-head">
+            <label class="check-row">
+              <input type="checkbox" id="morningEnabled">
+              <span><strong>Утреннее напоминание</strong></span>
+            </label>
+            <label class="inline-time">
+              <span class="muted small">время</span>
+              <input type="time" id="morningTime" value="07:50">
+            </label>
+          </div>
+          <p class="muted small">Пары на сегодня, долги и приём преподавателей.</p>
+          <div class="day-chips" id="morningDays" aria-label="Дни утреннего напоминания"></div>
+        </div>
+
+        <!-- после 4-й пары -->
+        <div class="reminder-card" id="after4Card">
+          <div class="reminder-head">
+            <label class="check-row">
+              <input type="checkbox" id="after4Enabled">
+              <span><strong>После 4-й пары</strong></span>
+            </label>
+          </div>
+          <p class="muted small">Напомнить о долгах, когда освободилось время.</p>
+          <div class="day-chips" id="after4Days" aria-label="Дни напоминания после 4-й пары"></div>
+          <div class="fallback-row">
+            <label class="check-row">
+              <input type="checkbox" id="after4FallbackEnabled">
+              <span class="small">Если 4-й пары нет — напомнить в</span>
+            </label>
+            <input type="time" id="after4FallbackTime" value="14:00" aria-label="Время напоминания, если 4-й пары нет">
+          </div>
+        </div>
+
+        <!-- до пары -->
+        <div class="reminder-card" id="beforeClassCard">
+          <div class="reminder-head">
+            <label class="check-row">
+              <input type="checkbox" id="beforeClassEnabled">
+              <span><strong>Перед началом пары</strong></span>
+            </label>
+            <label class="inline-time">
+              <span class="muted small">за</span>
+              <input type="number" id="beforeClassMinutes" min="1" max="180" value="10" inputmode="numeric">
+              <span class="muted small">мин</span>
+            </label>
+          </div>
+          <div class="day-chips" id="beforeClassDays" aria-label="Дни напоминания перед парой"></div>
+        </div>
+
+        <!-- до приёма преподавателя -->
+        <div class="reminder-card" id="beforePresenceCard">
+          <div class="reminder-head">
+            <label class="check-row">
+              <input type="checkbox" id="beforePresenceEnabled">
+              <span><strong>Перед приёмом преподавателя</strong></span>
+            </label>
+            <label class="inline-time">
+              <span class="muted small">за</span>
+              <input type="number" id="beforePresenceMinutes" min="1" max="180" value="15" inputmode="numeric">
+              <span class="muted small">мин</span>
+            </label>
+          </div>
+          <p class="muted small">Для дней приёма, у которых указано время начала.</p>
+          <div class="day-chips" id="beforePresenceDays" aria-label="Дни напоминания перед приёмом"></div>
+        </div>
+
+        <label class="check-row">
+          <input type="checkbox" id="notifySound">
+          <span>Звук при напоминании</span>
+        </label>
+        <button type="button" class="btn btn-outline btn-block" id="testNotifyBtn">🔔 Проверить уведомление</button>
+      </section>
+
+      <section class="settings-section">
+        <h3>Данные</h3>
+        <p class="muted small">Экспорт и шаринг содержат только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
+        <div class="share-actions">
+          <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
+          <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
+        </div>
+        <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
+        <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
+      </section>
+    </div>
+  </dialog>
+
+  <datalist id="teacherNames"></datalist>
+  <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
+
+  <script src="vendor/qrcode.js" defer></script>
+  <script src="preset.js" defer></script>
+  <script src="app.js" defer></script>
+</body>
+</html>
