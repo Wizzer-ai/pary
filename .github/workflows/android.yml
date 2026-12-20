@@ -28,15 +28,25 @@ jobs:
           "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0"
           echo "sdk.dir=$SDK" > android/local.properties
 
+      - name: Decode signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.PARY_KEYSTORE_B64 }}
+        run: |
+          mkdir -p android/keystore
+          printf '%s' "$KEYSTORE_B64" | base64 -d > android/keystore/pary.p12
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
       - name: Build APK
-        run: gradle -p android assembleDebug --no-daemon --stacktrace
+        env:
+          PARY_STORE_PASSWORD: ${{ secrets.PARY_STORE_PASSWORD }}
+          PARY_KEY_PASSWORD: ${{ secrets.PARY_KEY_PASSWORD }}
+        run: gradle -p android assembleRelease --no-daemon --stacktrace
 
       - name: Prepare APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk pary.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk pary.apk
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -49,7 +59,7 @@ jobs:
         with:
           tag_name: apk-latest
           name: "Пары — APK"
-          body: "Приложение «Пары» с фоновыми уведомлениями. Скачайте pary.apk и установите на Android."
+          body: "Приложение «Пары» с фоновыми уведомлениями. Скачайте pary.apk и установите на Android. Обновления ставятся поверх старой версии, данные сохраняются."
           files: pary.apk
           prerelease: true
           make_latest: false
