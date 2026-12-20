@@ -187,6 +187,7 @@ button { -webkit-tap-highlight-color: transparent; }
 .btn-ghost:hover { background: var(--surface-2); }
 .btn-danger-ghost { background: transparent; border-color: var(--border); color: var(--danger); }
 .btn-block { width: 100%; }
+a.btn { text-decoration: none; }
 .btn-sm { padding: 8px 12px; font-size: 14px; border-radius: 12px; }
 .btn:disabled { opacity: 0.55; cursor: default; }
 
@@ -964,3 +965,6 @@ dialog.sheet-wide { width: min(96vw, 640px); }
   .notify-banner { color: #101223; }
   .notify-banner .icon-btn { color: #101223; background: rgba(16, 18, 35, 0.1); }
 }
+
+/* Предупреждение в настройках фоновых уведомлений (APK) */
+.native-warn { color: var(--warning); font-weight: 600; }
