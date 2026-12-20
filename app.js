@@ -1514,7 +1514,19 @@
   // в экспорт/шаринг. Запрос уходит напрямую в Google.
   const AI_STORAGE_KEY = 'pary.ai.v1';
   const AI_MAX_FILE = 14 * 1024 * 1024;
-  const AI_DEFAULT_MODEL = 'gemini-2.5-flash';
+  const AI_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+  const AI_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.1-flash-lite', 'gemini-3.6-flash'];
+  const AI_LEGACY_MODELS = {
+    'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite': 'gemini-3.5-flash-lite',
+    'gemini-2.5-pro': 'gemini-3.8-flash',
+    'gemini-2.0-flash': 'gemini-3.5-flash-lite'
+  };
+  function normalizeAiModel(model) {
+    const m = String(model || '').trim();
+    if (AI_MODELS.includes(m)) return m;
+    return AI_LEGACY_MODELS[m] || AI_DEFAULT_MODEL;
+  }
   let aiConfig = { key: '', model: AI_DEFAULT_MODEL };
   let aiFile = null;
   let aiPending = null;
@@ -1578,7 +1590,9 @@
       const obj = JSON.parse(raw);
       if (obj && typeof obj === 'object') {
         aiConfig.key = String(obj.key || '').trim();
-        aiConfig.model = String(obj.model || AI_DEFAULT_MODEL) || AI_DEFAULT_MODEL;
+        const savedModel = String(obj.model || '').trim();
+        aiConfig.model = normalizeAiModel(savedModel);
+        if (savedModel && savedModel !== aiConfig.model) persistAiConfig();
       }
     } catch (e) { /* хранилище недоступно */ }
   }
