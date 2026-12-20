@@ -1747,11 +1747,13 @@
       status.className = 'ai-status busy';
     }
   }
-  function aiScheduleContext() {
+  function aiScheduleContext(classesOverride) {
     const schedule = activeSchedule();
-    const classes = aiPending && Array.isArray(aiPending.classes)
-      ? aiPending.classes
-      : (schedule ? schedule.classes : []);
+    const classes = Array.isArray(classesOverride)
+      ? classesOverride
+      : (aiPending && Array.isArray(aiPending.classes)
+        ? aiPending.classes
+        : (schedule ? schedule.classes : []));
     return {
       scheduleName: schedule ? schedule.name : '',
       classes: classes.map((c) => ({
@@ -1765,10 +1767,10 @@
       }))
     };
   }
-  function aiUserPrompt(task) {
+  function aiUserPrompt(task, classesOverride) {
     return [
       'Текущее расписание (JSON):',
-      JSON.stringify(aiScheduleContext()),
+      JSON.stringify(aiScheduleContext(classesOverride)),
       '',
       'Задача пользователя:',
       String(task || ''),
@@ -1803,8 +1805,8 @@
     else base = 'Ошибка Gemini (' + status + ').';
     return detail ? base + ' ' + detail.slice(0, 180) : base;
   }
-  async function callGemini(task, file) {
-    const parts = [{ text: aiUserPrompt(task) }];
+  async function callGemini(task, file, classesOverride) {
+    const parts = [{ text: aiUserPrompt(task, classesOverride) }];
     if (file && file.kind === 'text') {
       parts.push({ text: '\n\n--- Файл: ' + file.name + ' ---\n' + String(file.text || '').slice(0, 300000) });
     } else if (file && file.kind === 'inline') {
@@ -1982,13 +1984,14 @@
       return;
     }
     const task = typed || 'Разбери приложенный файл и подготовь расписание.';
+    const pendingClasses = aiPending && Array.isArray(aiPending.classes) ? aiPending.classes : null;
     aiPending = null;
     const resultBox = $('aiResult');
     if (resultBox) resultBox.hidden = true;
     aiChatPush('user', (aiFile ? '📎 ' + aiFile.name + '\n' : '') + task);
     setAiBusy(true);
     try {
-      const data = await callGemini(task, aiFile);
+      const data = await callGemini(task, aiFile, pendingClasses);
       const result = aiNormalizeResult(data);
       if (!result) throw new Error('ИИ вернул пустой список пар. Попробуйте другой файл или уточните задачу.');
       const currentCount = activeSchedule().classes.length;
