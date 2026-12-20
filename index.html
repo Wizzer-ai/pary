@@ -59,11 +59,11 @@
 
         <div class="empty" id="classEmpty" hidden>
           <div class="empty-emoji">📅</div>
-          <h3>На этот день пар пока нет</h3>
-          <p>Добавьте пару вручную или загрузите пример, чтобы посмотреть, как всё выглядит.</p>
+          <h3>У вас пока нет расписания</h3>
+          <p>Нажмите «Добавить расписание» — откроется ИИ-помощник. Скиньте PDF, фото или скриншот, и он сам заполнит пары.</p>
           <div class="empty-actions">
-            <button class="btn btn-primary" type="button" id="addClassEmptyBtn">＋ Добавить пару</button>
-            <button class="btn btn-ghost" type="button" id="loadDemoBtn">Загрузить пример</button>
+            <button class="btn btn-primary" type="button" id="addScheduleAiBtn">➕ Добавить расписание</button>
+            <button class="btn btn-ghost" type="button" id="addClassEmptyBtn">＋ Добавить пару вручную</button>
           </div>
         </div>
 
@@ -555,7 +555,7 @@
         <h3>ИИ-помощник (Gemini)</h3>
         <p class="muted small">Скиньте PDF, фото или текст расписания — помощник разберёт его и заполнит пары. Можно и просто написать: «убери пару по физике в среду» или «перенеси лабу на четверг».</p>
         <label class="field">
-          <span>API-ключ Google AI Studio</span>
+          <span id="aiKeyLabel">API-ключ Google AI Studio</span>
           <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
         </label>
         <div class="ai-key-actions">
@@ -573,8 +573,9 @@
           </select>
         </label>
         <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
+        <p class="muted small" id="aiSharedNote" hidden></p>
         <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
-        <p class="muted small">Ключ хранится только на этом устройстве и не попадает в экспорт. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
+        <p class="muted small">Личный ключ хранится только на этом устройстве и не попадает в экспорт. Общий ключ даёт 10 запросов в день на устройство; личный ключ снимает этот лимит. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
       </section>
 
       <section class="settings-section">
@@ -596,6 +597,7 @@
 
   <script src="vendor/qrcode.js" defer></script>
   <script src="preset.js" defer></script>
+  <script src="ai-config.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
