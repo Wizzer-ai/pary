@@ -2,6 +2,11 @@ plugins {
     id("com.android.application")
 }
 
+val paryStoreFile = file("../keystore/pary.p12")
+val paryStorePassword = System.getenv("PARY_STORE_PASSWORD") ?: ""
+val paryKeyPassword = System.getenv("PARY_KEY_PASSWORD") ?: paryStorePassword
+val paryVersionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toIntOrNull() ?: 1
+
 android {
     namespace = "com.wizzer.pary"
     compileSdk = 34
@@ -10,13 +15,26 @@ android {
         applicationId = "com.wizzer.pary"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
+        versionCode = paryVersionCode
         versionName = "1.0"
+    }
+
+    signingConfigs {
+        create("pary") {
+            storeFile = paryStoreFile
+            storePassword = paryStorePassword
+            keyAlias = "pary"
+            keyPassword = paryKeyPassword
+            storeType = "PKCS12"
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            if (paryStoreFile.exists() && paryStorePassword.isNotEmpty()) {
+                signingConfig = signingConfigs.getByName("pary")
+            }
         }
     }
 
