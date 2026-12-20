@@ -1,0 +1,61 @@
+name: Deploy PWA to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Prepare site
+        env:
+          GEMINI_SHARED_KEY: ${{ secrets.GEMINI_SHARED_KEY }}
+        run: |
+          mkdir -p _site
+          cp index.html styles.css app.js preset.js sw.js manifest.webmanifest .nojekyll README.md _site/
+          cp -r vendor icons apk _site/
+          cp ai-config.js _site/ai-config.js
+          python3 - <<'PY'
+          import os, pathlib, re
+          key = os.environ.get('GEMINI_SHARED_KEY', '').strip()
+          p = pathlib.Path('_site/ai-config.js')
+          s = p.read_text(encoding='utf-8')
+          s2, n = re.subn(r"sharedKey: '[^']*'", "sharedKey: '" + key + "'", s, count=1)
+          if n != 1:
+              raise SystemExit('sharedKey not found in ai-config.js')
+          p.write_text(s2, encoding='utf-8')
+          print('ai-config.js prepared, shared key present:', bool(key))
+          PY
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
