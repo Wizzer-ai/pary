@@ -91,34 +91,13 @@
     const p = presetData();
     return p ? (Number(p.presetVersion) || 1) : 0;
   }
+  const STARTER_MARK = 'empty-v1';
   function defaultState() {
-    const preset = presetData();
-    if (preset) {
-      const s = {
-        id: uid(),
-        name: String(preset.scheduleName || 'Моё расписание').trim() || 'Моё расписание',
-        classes: preset.classes.map((c) => normalizeClass(c))
-      };
-      const teachers = (Array.isArray(preset.teachers) ? preset.teachers : [])
-        .map((t) => normalizeTeacher(typeof t === 'string' ? { name: t } : t))
-        .filter((t) => t.name);
-      return {
-        version: 1,
-        preset: presetVersion(),
-        activeScheduleId: s.id,
-        schedules: [s],
-        debts: [],
-        teachers,
-        parity: 'even',
-        uiScale: 100,
-        music: { enabled: true },
-        notifications: defaultNotifications()
-      };
-    }
     const s = newSchedule('Моё расписание');
     return {
       version: 1,
       preset: 0,
+      starter: STARTER_MARK,
       activeScheduleId: s.id,
       schedules: [s],
       debts: [],
@@ -129,27 +108,31 @@
       notifications: defaultNotifications()
     };
   }
-  // Старое стартовое состояние (пустое расписание и/или демо-пример) заменяем
-  // на моё расписание из preset.js, не трогая данные, введённые пользователем.
-  function isOldStarterState(raw) {
-    if (!raw || typeof raw !== 'object') return false;
+  // В старых версиях при первом запуске подставлялось расписание 1-23 ОГР.
+  // Теперь приложение стартует с пустым расписанием: один раз очищаем старые
+  // расписания и преподавателей из пресета, сохраняя долги и настройки.
+  function migrateLegacyStarter(stateObj) {
     const preset = presetData();
-    if (!preset) return false;
-    if (raw.preset === presetVersion()) return false;
-    const demoNames = new Set([
+    const presetTeachers = new Set(
+      (preset && Array.isArray(preset.teachers) ? preset.teachers : [])
+        .map((t) => norm(typeof t === 'string' ? t : (t && t.name)))
+        .filter(Boolean)
+    );
+    const demoTeachers = new Set([
       'Иванов Иван Иванович', 'Петрова Анна Сергеевна', 'Сидоров Павел Олегович',
       'Смирнова Елена Викторовна', 'Орлов Дмитрий Сергеевич'
     ].map(norm));
-    const schedules = Array.isArray(raw.schedules) ? raw.schedules : [];
-    const onlyStarterSchedules = schedules.length > 0 && schedules.every((s) => {
-      const name = String(s && s.name || '').trim();
-      const classes = Array.isArray(s && s.classes) ? s.classes : [];
-      return (name === 'Моё расписание' && classes.length === 0) || name === 'Пример расписания';
+    const empty = newSchedule('Моё расписание');
+    stateObj.schedules = [empty];
+    stateObj.activeScheduleId = empty.id;
+    stateObj.preset = 0;
+    stateObj.starter = STARTER_MARK;
+    stateObj.teachers = (stateObj.teachers || []).filter((t) => {
+      const key = norm(t.name);
+      if (demoTeachers.has(key)) return false;
+      return !(presetTeachers.has(key) && !t.phone && !t.note && (!t.presence || t.presence.length === 0));
     });
-    const noDebts = !Array.isArray(raw.debts) || raw.debts.length === 0;
-    const onlyDemoTeachers = !Array.isArray(raw.teachers) ||
-      raw.teachers.every((t) => demoNames.has(norm(t && t.name)));
-    return onlyStarterSchedules && noDebts && onlyDemoTeachers;
+    return stateObj;
   }
   function normalizeClass(c) {
     return {
@@ -198,6 +181,7 @@
     const st = {
       version: 1,
       preset: Number(raw.preset) || 0,
+      starter: raw.starter === STARTER_MARK ? STARTER_MARK : '',
       activeScheduleId: raw.activeScheduleId || null,
       schedules: Array.isArray(raw.schedules) && raw.schedules.length
         ? raw.schedules.map((s) => ({
@@ -254,11 +238,10 @@
   try {
     const rawStr = localStorage.getItem(STORAGE_KEY);
     const raw = rawStr ? JSON.parse(rawStr) : null;
-    if (isOldStarterState(raw)) {
-      state = defaultState();
+    state = normalizeState(raw);
+    if (raw && raw.starter !== STARTER_MARK) {
+      migrateLegacyStarter(state);
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {}
-    } else {
-      state = normalizeState(raw);
     }
   } catch (e) {
     storageOk = false;
@@ -490,21 +473,23 @@
     list.hidden = !hasItems;
     empty.hidden = hasItems;
     addBtn.hidden = !hasItems;
-    const demoBtn = $('loadDemoBtn');
     const scheduleHasClasses = (activeSchedule().classes || []).length > 0;
-    if (demoBtn) demoBtn.hidden = scheduleHasClasses;
+    const addScheduleAiBtn = $('addScheduleAiBtn');
+    const addClassEmptyBtn = $('addClassEmptyBtn');
+    if (addScheduleAiBtn) addScheduleAiBtn.hidden = scheduleHasClasses;
+    if (addClassEmptyBtn) addClassEmptyBtn.hidden = false;
     if (!hasItems) {
       const h3 = empty.querySelector('h3');
       const p = empty.querySelector('p');
-      if (allDayItems.length > 0) {
+      if (!scheduleHasClasses) {
+        h3.textContent = 'У вас пока нет расписания';
+        p.textContent = 'Нажмите «Добавить расписание» — откроется ИИ-помощник. Скиньте PDF, фото или скриншот, и он сам заполнит пары.';
+      } else if (allDayItems.length > 0) {
         h3.textContent = 'В эту неделю пар нет';
         p.textContent = 'На этот день есть пары, но они относятся к другой чётности недели. Переключите неделю сверху.';
-      } else if (scheduleHasClasses) {
+      } else {
         h3.textContent = isToday ? 'Сегодня пар нет' : 'На этот день пар нет';
         p.textContent = 'Пары есть в другие дни — выберите нужный день в полоске сверху.';
-      } else {
-        h3.textContent = 'На этот день пар пока нет';
-        p.textContent = 'Добавьте пару вручную или загрузите пример, чтобы посмотреть, как всё выглядит.';
       }
     }
   }
@@ -747,53 +732,6 @@
       }
     }
   });
-
-  // ---------------- Демо ----------------
-  function loadDemo() {
-    const today = new Date();
-    const tIdx = dayIndex(today);
-    const isoToday = toISODate(today);
-    const isoTomorrow = toISODate(addDays(today, 1));
-    const mk = (subject, day, start, end, room, teacher, parity = 'all') => ({
-      id: uid(), subject, day, start, end, room, teacher, parity
-    });
-    const s = {
-      id: uid(),
-      name: 'Пример расписания',
-      classes: [
-        mk('Математика', tIdx, '09:00', '10:30', '210', 'Иванов Иван Иванович'),
-        mk('Программирование', tIdx, '10:45', '12:15', '305', 'Петрова Анна Сергеевна'),
-        mk('История', tIdx, '13:00', '14:30', '112', 'Сидоров Павел Олегович'),
-        mk('Английский язык', tIdx, '14:45', '16:15', '401', 'Смирнова Елена Викторовна'),
-        mk('Физика', (tIdx + 1) % 7, '11:00', '12:30', '210', 'Иванов Иван Иванович'),
-        mk('Информатика', (tIdx + 2) % 7, '09:00', '10:30', '305', 'Петрова Анна Сергеевна', 'even'),
-        mk('Физкультура', (tIdx + 3) % 7, '09:00', '10:30', 'Спортзал', 'Орлов Дмитрий Сергеевич', 'odd')
-      ]
-    };
-    state.schedules.push(s);
-    state.activeScheduleId = s.id;
-
-    const demoTeachers = [
-      { name: 'Иванов Иван Иванович', room: '210', phone: '+998 90 123 45 67', note: 'Принимает долги по математике и физике', presence: [{ date: isoToday, start: '14:00', end: '16:00' }] },
-      { name: 'Петрова Анна Сергеевна', room: '305', phone: '+998 91 765 43 21', note: '', presence: [{ date: isoTomorrow, start: '15:00', end: '17:00' }] },
-      { name: 'Сидоров Павел Олегович', room: '112', phone: '', note: '', presence: [] },
-      { name: 'Смирнова Елена Викторовна', room: '401', phone: '', note: '', presence: [] },
-      { name: 'Орлов Дмитрий Сергеевич', room: 'Спортзал', phone: '', note: '', presence: [] }
-    ];
-    demoTeachers.forEach((dt) => {
-      if (!state.teachers.some((t) => norm(t.name) === norm(dt.name))) {
-        state.teachers.push({
-          id: uid(), name: dt.name, room: dt.room, phone: dt.phone, note: dt.note,
-          presence: dt.presence.map((p) => ({ id: uid(), ...p }))
-        });
-      }
-    });
-    selectedDay = tIdx;
-    saveState();
-    renderAll();
-    showToast('Пример загружен');
-  }
-  $('loadDemoBtn').addEventListener('click', loadDemo);
 
   // ---------------- Диалог: долг ----------------
   function openDebtDialog(id) {
@@ -1532,6 +1470,76 @@
   let aiPending = null;
   let aiBusy = false;
 
+  // Общий ключ и лимит на устройство (конфиг ai-config.js, который лежит рядом с сайтом).
+  const AI_USAGE_KEY = 'pary.ai.usage.v1';
+  function aiSharedConfig() {
+    const cfg = window.PARY_AI_CONFIG;
+    return cfg && typeof cfg === 'object' ? cfg : {};
+  }
+  function aiSharedKey() {
+    return String(aiSharedConfig().sharedKey || '').trim();
+  }
+  function aiUsingShared() {
+    return !String(aiConfig.key || '').trim() && !!aiSharedKey();
+  }
+  function aiEffectiveKey() {
+    return String(aiConfig.key || '').trim() || aiSharedKey();
+  }
+  function aiEffectiveModel() {
+    if (aiUsingShared()) return normalizeAiModel(aiSharedConfig().model || AI_DEFAULT_MODEL);
+    return normalizeAiModel(aiConfig.model);
+  }
+  function aiDailyLimit() {
+    const n = parseInt(aiSharedConfig().dailyLimit, 10);
+    return Number.isFinite(n) && n > 0 ? n : 10;
+  }
+  // День квоты Gemini считается по Калифорнии (там сбрасывается дневной лимит).
+  function aiQuotaDay(date) {
+    const d = date || new Date();
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(d);
+      const get = (t) => { const p = parts.find((x) => x.type === t); return p ? p.value : ''; };
+      const y = get('year'), m = get('month'), day = get('day');
+      if (y && m && day) return y + '-' + m + '-' + day;
+    } catch (e) { /* запасной вариант */ }
+    return toISODate(d);
+  }
+  function aiLoadUsage() {
+    const today = aiQuotaDay();
+    try {
+      const raw = localStorage.getItem(AI_USAGE_KEY);
+      const obj = raw ? JSON.parse(raw) : null;
+      if (obj && obj.day === today) {
+        return { day: today, count: clampInt(obj.count, 0, 100000, 0) };
+      }
+    } catch (e) { /* хранилище недоступно */ }
+    return { day: today, count: 0 };
+  }
+  function aiSaveUsage(usage) {
+    try { localStorage.setItem(AI_USAGE_KEY, JSON.stringify(usage)); } catch (e) { /* ignore */ }
+  }
+  function aiRemaining() {
+    return Math.max(0, aiDailyLimit() - aiLoadUsage().count);
+  }
+  function aiNextResetLabel() {
+    try {
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles', hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+      }).formatToParts(now);
+      const get = (t) => { const p = parts.find((x) => x.type === t); return p ? Number(p.value) : 0; };
+      const pacificAsUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+      const offset = pacificAsUtc - now.getTime();
+      const nextMidnightUtc = Date.UTC(get('year'), get('month') - 1, get('day') + 1, 0, 0, 0) - offset;
+      return new Date(nextMidnightUtc).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+    } catch (e) {
+      return '';
+    }
+  }
+
   const AI_SCHEMA = {
     type: 'OBJECT',
     properties: {
@@ -1604,26 +1612,70 @@
     }
   }
   function updateAiKeyUI() {
+    const personal = String(aiConfig.key || '').trim();
+    const shared = aiUsingShared();
+    const hasKey = !!aiEffectiveKey();
+    const limit = aiDailyLimit();
+    const remaining = aiRemaining();
+    const resetAt = aiNextResetLabel();
     const keyInput = $('aiKeyInput');
-    if (keyInput && keyInput.value !== aiConfig.key) keyInput.value = aiConfig.key;
+    if (keyInput && keyInput.value !== personal) keyInput.value = personal;
     const sel = $('aiModelSelect');
-    if (sel) sel.value = aiConfig.model;
+    if (sel) {
+      sel.value = aiEffectiveModel();
+      sel.disabled = shared;
+    }
+    const keyLabel = $('aiKeyLabel');
+    if (keyLabel) {
+      keyLabel.textContent = shared
+        ? 'Личный API-ключ (необязательно — снимает лимит ' + limit + '/день)'
+        : 'API-ключ Google AI Studio';
+    }
     const status = $('aiKeyStatus');
     if (status) {
-      status.textContent = aiConfig.key
-        ? 'Ключ сохранён на этом устройстве ✅'
-        : 'Ключ не указан. Без него помощник не работает.';
-      status.className = 'muted small' + (aiConfig.key ? '' : ' native-warn');
+      if (personal) {
+        status.textContent = 'Личный ключ сохранён на этом устройстве ✅ Лимит общего ключа не действует.';
+        status.className = 'muted small';
+      } else if (shared) {
+        status.textContent = remaining > 0
+          ? 'Общий ключ подключён. Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
+            (resetAt ? ' (сброс в ' + resetAt + ')' : '') + '.'
+          : 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
+        status.className = 'muted small' + (remaining > 0 ? '' : ' native-warn');
+      } else {
+        status.textContent = 'Ключ не указан. Без него помощник не работает.';
+        status.className = 'muted small native-warn';
+      }
+    }
+    const sharedNote = $('aiSharedNote');
+    if (sharedNote) {
+      const cfg = aiSharedConfig();
+      const users = parseInt(cfg.users, 10);
+      const total = parseInt(cfg.totalDailyLimit, 10) || 500;
+      sharedNote.hidden = !aiSharedKey();
+      sharedNote.textContent = aiSharedKey()
+        ? 'Общий ключ: ' + limit + ' запросов в день на устройство' +
+          (Number.isFinite(users) && users > 0 ? ' — хватает примерно на ' + users + ' человек' : '') +
+          ' (всего до ' + total + ' запросов/день). Свой ключ снимает лимит.'
+        : '';
     }
     const dialogStatus = $('aiStatus');
     if (dialogStatus && !aiBusy) {
-      dialogStatus.textContent = aiConfig.key
-        ? 'Ключ Gemini подключён. Прикрепите PDF/фото или напишите задачу.'
-        : 'Сначала укажите API-ключ Gemini: Настройки → ИИ-помощник.';
-      dialogStatus.className = 'ai-status ' + (aiConfig.key ? 'ok' : 'warn');
+      if (personal) {
+        dialogStatus.textContent = 'Личный ключ Gemini подключён. Прикрепите PDF/фото или напишите задачу.';
+        dialogStatus.className = 'ai-status ok';
+      } else if (shared) {
+        dialogStatus.textContent = remaining > 0
+          ? 'Общий ключ Gemini. Осталось сегодня: ' + remaining + ' из ' + limit + '.'
+          : 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
+        dialogStatus.className = 'ai-status ' + (remaining > 0 ? 'ok' : 'warn');
+      } else {
+        dialogStatus.textContent = 'Сначала укажите API-ключ Gemini: Настройки → ИИ-помощник.';
+        dialogStatus.className = 'ai-status warn';
+      }
     }
     const go = $('aiGoSettingsBtn');
-    if (go) go.hidden = !!aiConfig.key;
+    if (go) go.hidden = hasKey;
   }
   function aiDayLabel(day) {
     return DAY_SHORT[clampInt(day, 0, 6, 0)] || 'Пн';
@@ -1836,18 +1888,30 @@
         responseSchema: AI_SCHEMA
       }
     };
-    const model = encodeURIComponent(aiConfig.model || AI_DEFAULT_MODEL);
-    const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': aiConfig.key
-      },
-      body: JSON.stringify(body)
-    });
+    const model = encodeURIComponent(aiEffectiveModel());
+    let res;
+    try {
+      res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': aiEffectiveKey()
+        },
+        body: JSON.stringify(body)
+      });
+    } catch (e) {
+      const netErr = new Error('Нет связи с Gemini. Проверьте интернет и попробуйте ещё раз.');
+      netErr.network = true;
+      throw netErr;
+    }
     let data = null;
     try { data = await res.json(); } catch (e) { /* ignore */ }
-    if (!res.ok) throw new Error(aiHttpError(res.status, data));
+    if (!res.ok) {
+      if (res.status === 429 && aiUsingShared()) {
+        throw new Error('Общий лимит Gemini исчерпан или слишком много запросов в минуту. Попробуйте позже или подключите личный ключ в настройках.');
+      }
+      throw new Error(aiHttpError(res.status, data));
+    }
     const cand = data && data.candidates && data.candidates[0];
     if (!cand) {
       const blocked = data && data.promptFeedback && data.promptFeedback.blockReason;
@@ -1992,8 +2056,19 @@
       showToast('Напишите задачу или прикрепите файл');
       return;
     }
-    if (!aiConfig.key) {
+    const usingShared = aiUsingShared();
+    if (!aiEffectiveKey()) {
       showToast('Сначала укажите API-ключ Gemini в настройках');
+      updateAiKeyUI();
+      return;
+    }
+    if (usingShared && aiRemaining() <= 0) {
+      const limit = aiDailyLimit();
+      const msg = 'Лимит на сегодня исчерпан: ' + limit + ' запросов в день на устройство. Сброс в ' +
+        (aiNextResetLabel() || 'полночь по Калифорнии') + '. Завтра будет ещё ' + limit +
+        ', или подключите личный ключ в настройках.';
+      aiChatPush('error', msg);
+      showToast('Лимит на сегодня исчерпан');
       updateAiKeyUI();
       return;
     }
@@ -2003,6 +2078,14 @@
     const resultBox = $('aiResult');
     if (resultBox) resultBox.hidden = true;
     aiChatPush('user', (aiFile ? '📎 ' + aiFile.name + '\n' : '') + task);
+    let usageDay = null;
+    if (usingShared) {
+      const usage = aiLoadUsage();
+      usage.count += 1;
+      usageDay = usage.day;
+      aiSaveUsage(usage);
+      updateAiKeyUI();
+    }
     setAiBusy(true);
     try {
       const data = await callGemini(task, aiFile, pendingClasses);
@@ -2020,6 +2103,13 @@
       updateAiFileChip();
       renderAiResult();
     } catch (err) {
+      if (usingShared && err && err.network && usageDay) {
+        const usage = aiLoadUsage();
+        if (usage.day === usageDay && usage.count > 0) {
+          usage.count -= 1;
+          aiSaveUsage(usage);
+        }
+      }
       const msg = err && err.message ? err.message : 'Не удалось получить ответ от Gemini';
       aiChatPush('error', msg);
       showToast(msg);
@@ -2085,6 +2175,7 @@
   loadAiConfig();
 
   $('openAiBtn').addEventListener('click', openAiDialog);
+  $('addScheduleAiBtn').addEventListener('click', openAiDialog);
   $('aiAssistantBtn').addEventListener('click', openAiDialog);
   $('aiGoSettingsBtn').addEventListener('click', () => {
     closeDialog($('aiDialog'));
@@ -2113,7 +2204,7 @@
       const promptEl = $('aiPrompt');
       if (promptEl && !String(promptEl.value || '').trim()) {
         promptEl.value = 'Разбери расписание из файла и заполни пары. Если в файле несколько групп, выбери группу 1-23 ОГР.';
-        if (aiConfig.key) aiSend();
+        if (aiEffectiveKey()) aiSend();
         else updateAiKeyUI();
       }
     } catch (err) {
@@ -2150,17 +2241,18 @@
     const key = String($('aiKeyInput').value || '').trim();
     if (!key) return showToast('Вставьте API-ключ');
     if (/\s/.test(key)) return showToast('В ключе не должно быть пробелов');
+    const wasShared = aiUsingShared();
     aiConfig.key = key;
-    aiConfig.model = $('aiModelSelect').value || AI_DEFAULT_MODEL;
+    if (!wasShared) aiConfig.model = $('aiModelSelect').value || AI_DEFAULT_MODEL;
     persistAiConfig();
     updateAiKeyUI();
-    showToast('Ключ сохранён на этом устройстве');
+    showToast('Личный ключ сохранён на этом устройстве');
   });
   $('aiClearKeyBtn').addEventListener('click', () => {
     aiConfig.key = '';
     persistAiConfig();
     updateAiKeyUI();
-    showToast('Ключ удалён');
+    showToast('Личный ключ удалён');
   });
   $('aiModelSelect').addEventListener('change', () => {
     aiConfig.model = $('aiModelSelect').value || AI_DEFAULT_MODEL;
