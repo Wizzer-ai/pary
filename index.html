@@ -429,6 +429,31 @@
     </div>
   </dialog>
 
+  <!-- ================= ДИАЛОГ: РЕГИСТРАЦИЯ ================= -->
+  <dialog id="registerDialog" class="sheet register-sheet">
+    <form id="registerForm" novalidate>
+      <div class="register-head">
+        <div class="register-logo">🎓</div>
+        <h2>Давайте познакомимся</h2>
+        <p class="muted small">Укажите ФИО и группу — это нужно один раз при первом входе.</p>
+      </div>
+      <div class="sheet-body">
+        <label class="field">
+          <span>ФИО</span>
+          <input type="text" id="regNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name" required>
+        </label>
+        <label class="field">
+          <span>Группа</span>
+          <input type="text" id="regGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off" required>
+        </label>
+        <p class="form-error" id="regError" hidden></p>
+      </div>
+      <div class="sheet-actions">
+        <button type="submit" class="btn btn-primary btn-block" id="regSubmitBtn">Продолжить</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ================= ДИАЛОГ: НАСТРОЙКИ ================= -->
   <dialog id="settingsDialog" class="sheet sheet-wide">
     <div class="sheet-head">
@@ -527,7 +552,7 @@
 
       <section class="settings-section" id="geoSection">
         <h3>Напоминания возле университета</h3>
-        <p class="muted small">Когда в общей сети указаны координаты университета, напоминания о парах приходят только рядом с ним. Для этого нужно разрешение на геолокацию.</p>
+        <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним. Для этого нужно разрешение на геолокацию.</p>
         <div class="permission-box">
           <span id="geoStatusText">Геолокация: проверяем…</span>
           <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
@@ -537,17 +562,16 @@
       </section>
 
       <section class="settings-section" id="profileSection">
-        <h3>Профиль и общая сеть</h3>
-        <p class="muted small">Имя и группа видны только в админ-панели. Устройство само отправляет туда своё расписание и последние действия — отдельного сервера нет. Долги, телефоны и заметки не передаются.</p>
+        <h3>ФИО и группа</h3>
         <label class="field">
-          <span>Ваше имя</span>
-          <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Азиз" autocomplete="name">
+          <span>ФИО</span>
+          <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name">
         </label>
         <label class="field">
           <span>Группа</span>
           <input type="text" id="profileGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off">
         </label>
-        <p class="muted small" id="netStatusText">Общая сеть: не настроена</p>
+        <p class="muted small" id="netStatusText" hidden></p>
       </section>
 
       <section class="settings-section" id="nativeNotifySection" hidden>
@@ -584,6 +608,7 @@
           <span id="aiKeyLabel">API-ключ Google AI Studio</span>
           <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
         </label>
+        <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство; при желании ключ можно заменить другим.</p>
         <div class="ai-key-actions">
           <button type="button" class="btn btn-primary btn-sm" id="aiSaveKeyBtn">💾 Сохранить ключ</button>
           <button type="button" class="btn btn-ghost btn-sm" id="aiClearKeyBtn">Удалить</button>
@@ -601,7 +626,7 @@
         <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
         <p class="muted small" id="aiSharedNote" hidden></p>
         <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
-        <p class="muted small">Личный ключ хранится только на этом устройстве и не попадает в экспорт. Общий ключ даёт 10 запросов в день на устройство; личный ключ снимает этот лимит. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
+        <p class="muted small">На ИИ-помощника действует общий лимит — 7 запросов в день на устройство. Ключ не попадает в экспорт и шаринг. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
       </section>
 
       <section class="settings-section">
@@ -611,7 +636,6 @@
           <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
           <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
         </div>
-        <a class="btn btn-ghost btn-block" href="admin.html" target="_blank" rel="noopener">🛠️ Админ-панель (для старосты)</a>
         <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
         <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
       </section>

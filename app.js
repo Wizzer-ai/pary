@@ -421,7 +421,7 @@
     const hasGeo = typeof navigator !== 'undefined' && !!navigator.geolocation;
     if (!geoConfigured()) {
       statusEl.textContent = hasGeo
-        ? 'Геолокация: пока не нужна — координаты университета ещё не заданы в админ-панели.'
+        ? 'Геолокация: пока не нужна — координаты университета ещё не заданы.'
         : 'Геолокация не поддерживается этим устройством.';
       infoEl.textContent = '';
       if (btn) btn.hidden = true;
@@ -580,11 +580,11 @@
   function updateNetStatusUI() {
     const el = $('netStatusText');
     if (!el) return;
-    if (!netRoom()) { el.textContent = 'Общая сеть: не настроена — данные остаются только на этом устройстве.'; return; }
-    if (!net) { el.textContent = 'Общая сеть: подключение…'; return; }
+    if (!netRoom()) { el.textContent = 'Синхронизация: не настроена'; return; }
+    if (!net) { el.textContent = 'Синхронизация: подключение…'; return; }
     el.textContent = netConnected
-      ? 'Общая сеть: подключено ✅ Админ видит ваше расписание и последние действия.'
-      : 'Общая сеть: нет связи с брокером, пробуем снова…';
+      ? 'Синхронизация: подключено ✅'
+      : 'Синхронизация: нет связи, пробуем снова…';
   }
   function setupNet() {
     const c = netConfig();
@@ -595,6 +595,7 @@
       brokers: Array.isArray(c.brokers) ? c.brokers : [],
       clientId: getDeviceId(),
       onConfig: (cfg) => applyGeoConfigFromNet(cfg),
+      onAiKey: (msg) => { applySharedAiKeyFromNet(msg); },
       onPing: () => { publishNetSnapshot(); },
       onStatus: (st) => {
         netConnected = !!(st && st.connected);
@@ -1817,7 +1818,10 @@
   let aiBusy = false;
 
   // Общий ключ и лимит на устройство (конфиг ai-config.js, который лежит рядом с сайтом).
+  // Ключ, добавленный в настройках, публикуется в общей сети и становится общим
+  // для всех устройств; лимит един для любого ключа — 7 запросов в день на устройство.
   const AI_USAGE_KEY = 'pary.ai.usage.v1';
+  const AI_SHARED_KEY = 'pary.ai.shared.v1';
   function aiSharedConfig() {
     const cfg = window.PARY_AI_CONFIG;
     return cfg && typeof cfg === 'object' ? cfg : {};
@@ -1825,11 +1829,15 @@
   function aiSharedKey() {
     return String(aiSharedConfig().sharedKey || '').trim();
   }
+  function aiStoredKey() {
+    return String(aiConfig.key || '').trim();
+  }
   function aiUsingShared() {
-    return !String(aiConfig.key || '').trim() && !!aiSharedKey();
+    // Встроенный ключ из ai-config.js (своя модель и лимит из конфига).
+    return !aiStoredKey() && !!aiSharedKey();
   }
   function aiEffectiveKey() {
-    return String(aiConfig.key || '').trim() || aiSharedKey();
+    return aiStoredKey() || aiSharedKey();
   }
   function aiEffectiveModel() {
     if (aiUsingShared()) return normalizeAiModel(aiSharedConfig().model || AI_DEFAULT_MODEL);
@@ -1837,7 +1845,41 @@
   }
   function aiDailyLimit() {
     const n = parseInt(aiSharedConfig().dailyLimit, 10);
-    return Number.isFinite(n) && n > 0 ? n : 10;
+    return Number.isFinite(n) && n > 0 ? n : 7;
+  }
+  function loadSharedAiState() {
+    try {
+      const raw = localStorage.getItem(AI_SHARED_KEY);
+      if (!raw) return null;
+      const obj = JSON.parse(raw);
+      if (obj && typeof obj === 'object' && typeof obj.key === 'string') {
+        return { key: obj.key.trim(), updatedAt: Number(obj.updatedAt) || 0 };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function saveSharedAiState(state) {
+    try { localStorage.setItem(AI_SHARED_KEY, JSON.stringify(state)); } catch (e) {}
+  }
+  // Ключ пришёл из общей сети (его добавил кто-то другой) — применяем ко всем.
+  function applySharedAiKeyFromNet(msg) {
+    if (!msg || typeof msg !== 'object') return false;
+    const key = String(msg.key == null ? '' : msg.key).trim();
+    const ts = Number(msg.updatedAt) || 0;
+    if (key && (key.length < 8 || key.length > 200 || /\s/.test(key))) return false;
+    const prev = loadSharedAiState();
+    if (prev && ts && prev.updatedAt > ts) return false;
+    if (prev && prev.key === key && prev.updatedAt === ts) return false;
+    saveSharedAiState({ key, updatedAt: ts || Date.now() });
+    aiConfig.key = key;
+    persistAiConfig();
+    updateAiKeyUI();
+    if (key && (!prev || prev.key !== key)) showToast('Подключён общий API-ключ');
+    return true;
+  }
+  function publishSharedAiKey(key) {
+    if (!net || typeof net.publishAiKey !== 'function') return;
+    try { net.publishAiKey(String(key || '')); } catch (e) {}
   }
   // День квоты Gemini считается по Калифорнии (там сбрасывается дневной лимит).
   function aiQuotaDay(date) {
@@ -1940,15 +1982,19 @@
   function loadAiConfig() {
     try {
       const raw = localStorage.getItem(AI_STORAGE_KEY);
-      if (!raw) return;
-      const obj = JSON.parse(raw);
-      if (obj && typeof obj === 'object') {
-        aiConfig.key = String(obj.key || '').trim();
-        const savedModel = String(obj.model || '').trim();
-        aiConfig.model = normalizeAiModel(savedModel);
-        if (savedModel && savedModel !== aiConfig.model) persistAiConfig();
+      if (raw) {
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object') {
+          aiConfig.key = String(obj.key || '').trim();
+          const savedModel = String(obj.model || '').trim();
+          aiConfig.model = normalizeAiModel(savedModel);
+          if (savedModel && savedModel !== aiConfig.model) persistAiConfig();
+        }
       }
     } catch (e) { /* хранилище недоступно */ }
+    // Общий ключ из сети (added кем-то из пользователей) имеет приоритет.
+    const sharedKeyState = loadSharedAiState();
+    if (sharedKeyState) aiConfig.key = sharedKeyState.key;
   }
   function persistAiConfig() {
     try {
@@ -1958,14 +2004,14 @@
     }
   }
   function updateAiKeyUI() {
-    const personal = String(aiConfig.key || '').trim();
-    const shared = aiUsingShared();
+    const custom = aiStoredKey(); // ключ, добавленный в настройках (свой или полученный из сети)
+    const shared = aiUsingShared(); // встроенный ключ из ai-config.js
     const hasKey = !!aiEffectiveKey();
     const limit = aiDailyLimit();
     const remaining = aiRemaining();
     const resetAt = aiNextResetLabel();
     const keyInput = $('aiKeyInput');
-    if (keyInput && keyInput.value !== personal) keyInput.value = personal;
+    if (keyInput && keyInput.value !== custom) keyInput.value = custom;
     const sel = $('aiModelSelect');
     if (sel) {
       sel.value = aiEffectiveModel();
@@ -1973,15 +2019,18 @@
     }
     const keyLabel = $('aiKeyLabel');
     if (keyLabel) {
-      keyLabel.textContent = shared
-        ? 'Личный API-ключ (необязательно — снимает лимит ' + limit + '/день)'
-        : 'API-ключ Google AI Studio';
+      keyLabel.textContent = custom
+        ? 'API-ключ Google AI Studio (общий для всех устройств)'
+        : 'API-ключ Google AI Studio (общий для всех)';
     }
     const status = $('aiKeyStatus');
     if (status) {
-      if (personal) {
-        status.textContent = 'Личный ключ сохранён на этом устройстве ✅ Лимит общего ключа не действует.';
-        status.className = 'muted small';
+      if (custom) {
+        status.textContent = remaining > 0
+          ? 'Ключ сохранён и общий для всех устройств ✅ Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
+            (resetAt ? ' (сброс в ' + resetAt + ')' : '') + '.'
+          : 'Ключ сохранён и общий для всех устройств. Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
+        status.className = 'muted small' + (remaining > 0 ? '' : ' native-warn');
       } else if (shared) {
         status.textContent = remaining > 0
           ? 'Общий ключ подключён. Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
@@ -1997,19 +2046,21 @@
     if (sharedNote) {
       const cfg = aiSharedConfig();
       const users = parseInt(cfg.users, 10);
-      const total = parseInt(cfg.totalDailyLimit, 10) || 500;
-      sharedNote.hidden = !aiSharedKey();
-      sharedNote.textContent = aiSharedKey()
+      const total = parseInt(cfg.totalDailyLimit, 10) || 350;
+      sharedNote.hidden = !hasKey;
+      sharedNote.textContent = hasKey
         ? 'Общий ключ: ' + limit + ' запросов в день на устройство' +
           (Number.isFinite(users) && users > 0 ? ' — хватает примерно на ' + users + ' человек' : '') +
-          ' (всего до ' + total + ' запросов/день). Свой ключ снимает лимит.'
+          ' (всего до ' + total + ' запросов/день). Ключ, добавленный в настройках, становится общим для всех устройств.'
         : '';
     }
     const dialogStatus = $('aiStatus');
     if (dialogStatus && !aiBusy) {
-      if (personal) {
-        dialogStatus.textContent = 'Личный ключ Gemini подключён. Прикрепите PDF/фото или напишите задачу.';
-        dialogStatus.className = 'ai-status ok';
+      if (custom) {
+        dialogStatus.textContent = remaining > 0
+          ? 'Ключ Gemini подключён. Осталось сегодня: ' + remaining + ' из ' + limit + '.'
+          : 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
+        dialogStatus.className = 'ai-status ' + (remaining > 0 ? 'ok' : 'warn');
       } else if (shared) {
         dialogStatus.textContent = remaining > 0
           ? 'Общий ключ Gemini. Осталось сегодня: ' + remaining + ' из ' + limit + '.'
@@ -2253,8 +2304,8 @@
     let data = null;
     try { data = await res.json(); } catch (e) { /* ignore */ }
     if (!res.ok) {
-      if (res.status === 429 && aiUsingShared()) {
-        throw new Error('Общий лимит Gemini исчерпан или слишком много запросов в минуту. Попробуйте позже или подключите личный ключ в настройках.');
+      if (res.status === 429) {
+        throw new Error('Общий лимит Gemini исчерпан или слишком много запросов в минуту. Попробуйте позже.');
       }
       throw new Error(aiHttpError(res.status, data));
     }
@@ -2402,17 +2453,15 @@
       showToast('Напишите задачу или прикрепите файл');
       return;
     }
-    const usingShared = aiUsingShared();
     if (!aiEffectiveKey()) {
       showToast('Сначала укажите API-ключ Gemini в настройках');
       updateAiKeyUI();
       return;
     }
-    if (usingShared && aiRemaining() <= 0) {
+    if (aiRemaining() <= 0) {
       const limit = aiDailyLimit();
       const msg = 'Лимит на сегодня исчерпан: ' + limit + ' запросов в день на устройство. Сброс в ' +
-        (aiNextResetLabel() || 'полночь по Калифорнии') + '. Завтра будет ещё ' + limit +
-        ', или подключите личный ключ в настройках.';
+        (aiNextResetLabel() || 'полночь по Калифорнии') + '. Завтра будет ещё ' + limit + '.';
       aiChatPush('error', msg);
       showToast('Лимит на сегодня исчерпан');
       updateAiKeyUI();
@@ -2425,14 +2474,12 @@
     const resultBox = $('aiResult');
     if (resultBox) resultBox.hidden = true;
     aiChatPush('user', (aiFile ? '📎 ' + aiFile.name + '\n' : '') + task);
-    let usageDay = null;
-    if (usingShared) {
-      const usage = aiLoadUsage();
-      usage.count += 1;
-      usageDay = usage.day;
-      aiSaveUsage(usage);
-      updateAiKeyUI();
-    }
+    // Лимит единый для любого ключа: расходуем запрос до отправки.
+    const usage = aiLoadUsage();
+    usage.count += 1;
+    const usageDay = usage.day;
+    aiSaveUsage(usage);
+    updateAiKeyUI();
     setAiBusy(true);
     try {
       const data = await callGemini(task, aiFile, pendingClasses);
@@ -2450,11 +2497,11 @@
       updateAiFileChip();
       renderAiResult();
     } catch (err) {
-      if (usingShared && err && err.network && usageDay) {
-        const usage = aiLoadUsage();
-        if (usage.day === usageDay && usage.count > 0) {
-          usage.count -= 1;
-          aiSaveUsage(usage);
+      if (err && err.network && usageDay) {
+        const current = aiLoadUsage();
+        if (current.day === usageDay && current.count > 0) {
+          current.count -= 1;
+          aiSaveUsage(current);
         }
       }
       const msg = err && err.message ? err.message : 'Не удалось получить ответ от Gemini';
@@ -2589,18 +2636,26 @@
     const key = String($('aiKeyInput').value || '').trim();
     if (!key) return showToast('Вставьте API-ключ');
     if (/\s/.test(key)) return showToast('В ключе не должно быть пробелов');
+    if (key.length < 8) return showToast('Ключ слишком короткий — проверьте, что скопировали его целиком');
     const wasShared = aiUsingShared();
     aiConfig.key = key;
     if (!wasShared) aiConfig.model = $('aiModelSelect').value || AI_DEFAULT_MODEL;
     persistAiConfig();
+    // Ключ становится общим: сохраняем и отправляем в общую сеть устройств.
+    saveSharedAiState({ key, updatedAt: Date.now() });
+    publishSharedAiKey(key);
     updateAiKeyUI();
-    showToast('Личный ключ сохранён на этом устройстве');
+    logEvent('ai_key', 'Добавил общий API-ключ для ИИ');
+    showToast('Ключ сохранён и теперь общий для всех устройств');
   });
   $('aiClearKeyBtn').addEventListener('click', () => {
     aiConfig.key = '';
     persistAiConfig();
+    saveSharedAiState({ key: '', updatedAt: Date.now() });
+    publishSharedAiKey('');
     updateAiKeyUI();
-    showToast('Личный ключ удалён');
+    logEvent('ai_key', 'Удалил общий API-ключ');
+    showToast('Общий ключ удалён');
   });
   $('aiModelSelect').addEventListener('change', () => {
     aiConfig.model = $('aiModelSelect').value || AI_DEFAULT_MODEL;
@@ -3081,6 +3136,8 @@
   window.__paryGeoAllowsReminder = geoAllowsReminder;
   window.__paryApplyGeoConfig = applyGeoConfigFromNet;
   window.__paryRefreshGeoPosition = refreshGeoPosition;
+  window.__paryApplySharedAiKey = applySharedAiKeyFromNet;
+  window.__paryProfileComplete = profileComplete;
 
   function checkReminders() {
     const n = state.notifications;
@@ -3204,6 +3261,58 @@
     });
   }
 
+  // ---------------- Регистрация при первом входе ----------------
+  function profileComplete() {
+    const p = state.profile || {};
+    return !!(String(p.name || '').trim() && String(p.group || '').trim());
+  }
+  function maybeShowRegistration(force) {
+    const dlg = $('registerDialog');
+    if (!dlg) return false;
+    if (!force && profileComplete()) return false;
+    const p = state.profile || {};
+    if ($('regNameInput')) $('regNameInput').value = p.name || '';
+    if ($('regGroupInput')) $('regGroupInput').value = p.group || '';
+    hideError('regError');
+    if (typeof dlg.showModal === 'function') {
+      if (!dlg.open) dlg.showModal();
+    } else if (!dlg.open) {
+      dlg.open = true;
+    }
+    const first = $('regNameInput') && String($('regNameInput').value || '').trim() ? $('regGroupInput') : $('regNameInput');
+    if (first && typeof first.focus === 'function') {
+      try { first.focus(); } catch (e) {}
+    }
+    return true;
+  }
+  function submitRegistration(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();
+    const name = String($('regNameInput') ? $('regNameInput').value : '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    const group = String($('regGroupInput') ? $('regGroupInput').value : '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (name.length < 2) {
+      showError('regError', 'Введите ФИО');
+      if ($('regNameInput') && typeof $('regNameInput').focus === 'function') $('regNameInput').focus();
+      return;
+    }
+    if (group.length < 2) {
+      showError('regError', 'Введите группу');
+      if ($('regGroupInput') && typeof $('regGroupInput').focus === 'function') $('regGroupInput').focus();
+      return;
+    }
+    const prev = state.profile || {};
+    const changed = String(prev.name || '') !== name || String(prev.group || '') !== group;
+    state.profile = { name, group };
+    saveState();
+    if (changed) logEvent('profile', `Регистрация: ${name} · ${group}`);
+    hideError('regError');
+    closeDialog($('registerDialog'));
+    if ($('profileNameInput')) $('profileNameInput').value = name;
+    if ($('profileGroupInput')) $('profileGroupInput').value = group;
+    const firstWord = name.split(' ').filter(Boolean).slice(0, 2).join(' ');
+    showToast(`Добро пожаловать, ${firstWord || name}!`);
+    scheduleNetPublish();
+  }
+
   // ---------------- Ошибки форм / закрытие диалогов ----------------
   function showError(id, text) {
     const el = $(id);
@@ -3224,9 +3333,21 @@
   });
   document.querySelectorAll('dialog').forEach((dlg) => {
     dlg.addEventListener('click', (e) => {
-      if (e.target === dlg) closeDialog(dlg);
+      if (e.target !== dlg) return;
+      if (dlg.id === 'registerDialog' && needsRegistration()) return;
+      closeDialog(dlg);
+    });
+    dlg.addEventListener('cancel', (e) => {
+      if (dlg.id === 'registerDialog' && needsRegistration()) {
+        if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      }
     });
   });
+  function needsRegistration() {
+    return !profileComplete();
+  }
+  const registerForm = $('registerForm');
+  if (registerForm) registerForm.addEventListener('submit', submitRegistration);
 
   // ---------------- Сброс ----------------
   $('resetAllBtn').addEventListener('click', () => {
@@ -3240,6 +3361,7 @@
     renderAll();
     logEvent('reset', 'Сбросил все данные на устройстве');
     showToast('Все данные сброшены');
+    maybeShowRegistration(true);
   });
 
   // Если сегодня пар нет, при запуске открываем ближайший день с парами
@@ -3441,6 +3563,7 @@
     setupNet();
     updatePermissionUI();
     handleShareHash();
+    maybeShowRegistration();
     window.addEventListener('hashchange', handleShareHash);
 
     // обновление статусов «сейчас/далее» и смена дня

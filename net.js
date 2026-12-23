@@ -384,12 +384,14 @@
     const handlers = {
       onPeer: opts.onPeer || function () {},
       onConfig: opts.onConfig || function () {},
+      onAiKey: opts.onAiKey || function () {},
       onPing: opts.onPing || function () {},
       onStatus: opts.onStatus || function () {}
     };
     const base = 'pary/v1/' + room;
     const topicConfig = base + '/config';
     const topicPeers = base + '/peers/';
+    const topicAiKey = base + '/ai';
     const topicPing = base + '/ping';
     const clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'pary_client';
     const conns = [];
@@ -404,7 +406,7 @@
 
     if (!room || !brokers.length) {
       handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
-      return { publishSnapshot() {}, publishConfig() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
+      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
     }
 
     brokers.forEach((url, idx) => {
@@ -417,6 +419,7 @@
         },
         onConnect: () => {
           conn.subscribe(topicConfig);
+          conn.subscribe(topicAiKey);
           conn.subscribe(topicPeers + '+');
           conn.subscribe(topicPing);
           if (lastSnapshot) conn.publish(topicPeers + lastSnapshot.deviceId, lastSnapshot, true);
@@ -428,6 +431,9 @@
           if (topic === topicConfig) {
             if (String(data.room || room) !== room) return;
             handlers.onConfig(data, url);
+          } else if (topic === topicAiKey) {
+            if (String(data.room || room) !== room) return;
+            handlers.onAiKey(data, url);
           } else if (topic.startsWith(topicPeers)) {
             if (data.v !== 1 || !data.deviceId) return;
             handlers.onPeer(data, url);
@@ -454,6 +460,12 @@
         if (stopped) return;
         const body = Object.assign({ v: 1, room, updatedAt: Date.now() }, cfg || {});
         conns.forEach((c) => c.publish(topicConfig, body, true));
+      },
+      // Общий API-ключ ИИ: retained-сообщение в комнате, ключ видят все устройства.
+      publishAiKey(key) {
+        if (stopped) return;
+        const body = { v: 1, room, key: String(key || '').trim(), updatedAt: Date.now() };
+        conns.forEach((c) => c.publish(topicAiKey, body, true));
       },
       ping() {
         if (stopped) return;

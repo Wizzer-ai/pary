@@ -653,6 +653,28 @@ dialog.sheet::backdrop {
 }
 dialog.sheet-wide { width: min(96vw, 640px); }
 .sheet form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.register-sheet { width: min(94vw, 440px); }
+.register-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+  padding: 22px 20px 8px;
+}
+.register-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  background: var(--primary-weak);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30px;
+  line-height: 1;
+}
+.register-head h2 { font-size: 21px; letter-spacing: -0.02em; }
+.register-sheet .sheet-actions .btn { width: 100%; }
 .sheet-head {
   display: flex;
   align-items: center;
