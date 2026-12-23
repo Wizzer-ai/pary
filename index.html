@@ -562,7 +562,8 @@
       </section>
 
       <section class="settings-section" id="profileSection">
-        <h3>ФИО и группа</h3>
+        <h3>Профиль и общая сеть</h3>
+        <p class="muted small">Имя и группа сохраняются на устройстве и используются в общей сети. Устройство само отправляет своё расписание и последние действия — отдельного сервера нет. Долги, телефоны и заметки не передаются.</p>
         <label class="field">
           <span>ФИО</span>
           <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name">
@@ -571,7 +572,7 @@
           <span>Группа</span>
           <input type="text" id="profileGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off">
         </label>
-        <p class="muted small" id="netStatusText" hidden></p>
+        <p class="muted small" id="netStatusText">Синхронизация: не настроена</p>
       </section>
 
       <section class="settings-section" id="nativeNotifySection" hidden>
@@ -636,6 +637,7 @@
           <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
           <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
         </div>
+        <a class="btn btn-ghost btn-block" href="admin.html" target="_blank" rel="noopener">🛠️ Админ-панель (для старосты)</a>
         <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
         <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
       </section>
