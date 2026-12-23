@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#4f46e5">
   <meta name="description" content="Расписание пар студента: пары, долги, преподаватели и напоминания. Работает офлайн в браузере.">
   <meta name="mobile-web-app-capable" content="yes">
@@ -525,11 +525,37 @@
         <button type="button" class="btn btn-outline btn-block" id="testNotifyBtn">🔔 Проверить уведомление</button>
       </section>
 
+      <section class="settings-section" id="geoSection">
+        <h3>Напоминания возле университета</h3>
+        <p class="muted small">Когда в общей сети указаны координаты университета, напоминания о парах приходят только рядом с ним. Для этого нужно разрешение на геолокацию.</p>
+        <div class="permission-box">
+          <span id="geoStatusText">Геолокация: проверяем…</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
+        </div>
+        <p class="muted small" id="geoInfoText"></p>
+        <button type="button" class="btn btn-outline btn-block" id="geoCheckBtn">📍 Проверить, где я</button>
+      </section>
+
+      <section class="settings-section" id="profileSection">
+        <h3>Профиль и общая сеть</h3>
+        <p class="muted small">Имя и группа видны только в админ-панели. Устройство само отправляет туда своё расписание и последние действия — отдельного сервера нет. Долги, телефоны и заметки не передаются.</p>
+        <label class="field">
+          <span>Ваше имя</span>
+          <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Азиз" autocomplete="name">
+        </label>
+        <label class="field">
+          <span>Группа</span>
+          <input type="text" id="profileGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off">
+        </label>
+        <p class="muted small" id="netStatusText">Общая сеть: не настроена</p>
+      </section>
+
       <section class="settings-section" id="nativeNotifySection" hidden>
         <h3>Фоновые уведомления (приложение)</h3>
         <p class="muted small">В установленном приложении напоминания приходят, даже когда оно закрыто. На Xiaomi/Redmi дополнительно включите автозапуск и снимите ограничения батареи.</p>
         <p class="muted small" id="nativeNotifyStatus"></p>
         <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
+        <button type="button" class="btn btn-outline btn-block" id="nativeLocationBtn">📍 Разрешить геолокацию («Всегда»)</button>
         <button type="button" class="btn btn-ghost btn-block" id="nativeExactAlarmBtn">⏰ Точные будильники</button>
         <button type="button" class="btn btn-ghost btn-block" id="nativeAppSettingsBtn">⚙️ Разрешения приложения</button>
         <button type="button" class="btn btn-ghost btn-block" id="nativeAutostartBtn">🚀 Автозапуск (Xiaomi)</button>
@@ -542,10 +568,10 @@
         <a class="btn btn-primary btn-block" href="apk/" target="_blank" rel="noopener">📥 Скачать APK</a>
       </section>
 
-      <section class="settings-section">
-        <h3>Внешний вид</h3>
-        <p class="muted small">Масштаб интерфейса: <b id="uiScaleValue">100%</b>. Если текст кажется слишком крупным или мелким, подстройте под себя.</p>
-        <div class="ui-scale-row">
+      <section class="settings-section" id="appearanceSection">
+        <h3>Экран</h3>
+        <p class="muted small">Приложение занимает весь экран и всегда работает в масштабе <b id="uiScaleValue">100%</b> — вёрстка не сдвигается и не «плавает» при прокрутке и открытии клавиатуры.</p>
+        <div class="ui-scale-row" hidden>
           <input type="range" id="uiScaleRange" min="80" max="130" step="5" value="100" aria-label="Масштаб интерфейса">
           <button type="button" class="btn btn-ghost btn-sm" id="uiScaleResetBtn">100%</button>
         </div>
@@ -585,6 +611,7 @@
           <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
           <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
         </div>
+        <a class="btn btn-ghost btn-block" href="admin.html" target="_blank" rel="noopener">🛠️ Админ-панель (для старосты)</a>
         <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
         <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
       </section>
@@ -598,6 +625,8 @@
   <script src="vendor/qrcode.js" defer></script>
   <script src="preset.js" defer></script>
   <script src="ai-config.js" defer></script>
+  <script src="admin-config.js" defer></script>
+  <script src="net.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>

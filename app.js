@@ -102,6 +102,7 @@
       schedules: [s],
       debts: [],
       teachers: [],
+      profile: { name: '', group: '' },
       parity: 'even',
       uiScale: 100,
       music: { enabled: true },
@@ -192,6 +193,10 @@
         : base.schedules,
       debts: Array.isArray(raw.debts) ? raw.debts.map(normalizeDebt) : [],
       teachers: Array.isArray(raw.teachers) ? raw.teachers.map(normalizeTeacher).filter((t) => t.name) : [],
+      profile: {
+        name: String(raw.profile && raw.profile.name || '').trim().slice(0, 60),
+        group: String(raw.profile && raw.profile.group || '').trim().slice(0, 60)
+      },
       parity: raw.parity === 'odd' ? 'odd' : 'even',
       uiScale: clampInt(raw.uiScale, 80, 130, 100),
       music: {
@@ -277,10 +282,329 @@
       }
     }
     scheduleNativeSync();
+    scheduleNetPublish();
   }
 
   function activeSchedule() {
     return state.schedules.find((s) => s.id === state.activeScheduleId) || state.schedules[0];
+  }
+
+  // ---------------- Сеть устройств, геозона и журнал действий ----------------
+  // Отдельного сервера нет: каждое устройство само публикует свой снимок
+  // (профиль, расписание, последние действия, геозону) в общую комнату,
+  // а админ-панель собирает снимки всех устройств.
+  const GEO_KEY = 'pary.geo.v1';
+  const POS_KEY = 'pary.lastpos.v1';
+  const EVENTS_KEY = 'pary.events.v1';
+  const DEVICE_KEY = 'pary.device.v1';
+  const MAX_EVENTS = 40;
+  const GEO_FRESH_MS = 10 * 60 * 1000;
+
+  function netConfig() {
+    const c = window.PARY_NET_CONFIG;
+    return c && typeof c === 'object' ? c : null;
+  }
+  function netRoom() {
+    const c = netConfig();
+    return c ? String(c.room || '').trim() : '';
+  }
+  function getDeviceId() {
+    try {
+      let id = localStorage.getItem(DEVICE_KEY);
+      if (!id || !/^[a-z0-9_-]{4,40}$/i.test(id)) {
+        id = 'd' + Math.random().toString(36).slice(2, 12);
+        localStorage.setItem(DEVICE_KEY, id);
+      }
+      return id;
+    } catch (e) { return 'dlocal'; }
+  }
+  function loadEvents() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(EVENTS_KEY) || '[]');
+      return Array.isArray(arr) ? arr.filter((e) => e && typeof e === 'object').slice(-MAX_EVENTS) : [];
+    } catch (e) { return []; }
+  }
+  function logEvent(type, text) {
+    const ev = { t: Date.now(), type: String(type || '').slice(0, 24), text: String(text || '').slice(0, 160) };
+    try {
+      const arr = loadEvents();
+      arr.push(ev);
+      localStorage.setItem(EVENTS_KEY, JSON.stringify(arr.slice(-MAX_EVENTS)));
+    } catch (e) {}
+    scheduleNetPublish();
+  }
+
+  function normalizeGeoConfig(g) {
+    const src = g && typeof g === 'object' ? g : {};
+    const rawLat = src.lat, rawLon = src.lon;
+    const lat = Number(rawLat), lon = Number(rawLon);
+    const has = rawLat !== null && rawLat !== undefined && rawLat !== ''
+      && rawLon !== null && rawLon !== undefined && rawLon !== ''
+      && Number.isFinite(lat) && Number.isFinite(lon)
+      && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+    const radius = Number.isFinite(Number(src.radius)) ? Math.min(5000, Math.max(50, Math.round(Number(src.radius)))) : 300;
+    return {
+      enabled: src.enabled !== false,
+      lat: has ? Math.round(lat * 1e6) / 1e6 : null,
+      lon: has ? Math.round(lon * 1e6) / 1e6 : null,
+      radius,
+      updatedAt: Number(src.updatedAt) || 0
+    };
+  }
+  let geoConfig = normalizeGeoConfig((netConfig() && netConfig().geo) || {});
+  try {
+    const savedGeo = JSON.parse(localStorage.getItem(GEO_KEY) || 'null');
+    if (savedGeo && typeof savedGeo === 'object') {
+      const sg = normalizeGeoConfig(savedGeo);
+      if (sg.lat !== null && (geoConfig.lat === null || sg.updatedAt >= geoConfig.updatedAt)) geoConfig = sg;
+    }
+  } catch (e) {}
+  let lastPos = null;
+  try {
+    const lp = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+    if (lp && Number.isFinite(Number(lp.lat)) && Number.isFinite(Number(lp.lon))) {
+      lastPos = { lat: Number(lp.lat), lon: Number(lp.lon), at: Number(lp.at) || 0, acc: Number(lp.acc) || 0 };
+    }
+  } catch (e) {}
+
+  function saveGeoConfig(g) {
+    geoConfig = normalizeGeoConfig(g);
+    try { localStorage.setItem(GEO_KEY, JSON.stringify(geoConfig)); } catch (e) {}
+  }
+  function geoConfigured() {
+    return !!(geoConfig.enabled && geoConfig.lat !== null && geoConfig.lon !== null);
+  }
+  function geoDistanceMeters(lat1, lon1, lat2, lon2) {
+    const a = [lat1, lon1, lat2, lon2].map(Number);
+    if (!a.every(Number.isFinite)) return null;
+    const R = 6371000;
+    const toRad = (x) => x * Math.PI / 180;
+    const dLat = toRad(a[2] - a[0]);
+    const dLon = toRad(a[3] - a[1]);
+    const s1 = Math.sin(dLat / 2), s2 = Math.sin(dLon / 2);
+    const h = s1 * s1 + Math.cos(toRad(a[0])) * Math.cos(toRad(a[2])) * s2 * s2;
+    return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
+  }
+  function geoDistance() {
+    if (!geoConfigured() || !lastPos) return null;
+    return geoDistanceMeters(lastPos.lat, lastPos.lon, geoConfig.lat, geoConfig.lon);
+  }
+  function geoPositionFresh() {
+    return !!(lastPos && Date.now() - lastPos.at < GEO_FRESH_MS);
+  }
+  function geoAllowsReminder() {
+    if (!geoConfigured()) return true;
+    const d = geoDistance();
+    return !!(geoPositionFresh() && d !== null && d <= geoConfig.radius);
+  }
+  function applyGeoConfigFromNet(cfg) {
+    if (!cfg || typeof cfg !== 'object') return;
+    const incoming = normalizeGeoConfig(cfg.geo || cfg);
+    incoming.updatedAt = Number(cfg.updatedAt) || incoming.updatedAt || 0;
+    if (incoming.updatedAt && incoming.updatedAt < geoConfig.updatedAt) return;
+    if (incoming.lat === null && geoConfig.lat !== null && !incoming.updatedAt) return;
+    saveGeoConfig(incoming);
+    updateGeoUI();
+    refreshGeoPosition(false);
+    syncNativeReminders(true);
+    scheduleNetPublish();
+  }
+
+  let geoBusy = false;
+  let geoLastRefresh = 0;
+  let geoPermState = 'unknown';
+  function updateGeoUI() {
+    const statusEl = $('geoStatusText');
+    const infoEl = $('geoInfoText');
+    const btn = $('geoAllowBtn');
+    if (!statusEl || !infoEl) return;
+    const hasGeo = typeof navigator !== 'undefined' && !!navigator.geolocation;
+    if (!geoConfigured()) {
+      statusEl.textContent = hasGeo
+        ? 'Геолокация: пока не нужна — координаты университета ещё не заданы в админ-панели.'
+        : 'Геолокация не поддерживается этим устройством.';
+      infoEl.textContent = '';
+      if (btn) btn.hidden = true;
+      return;
+    }
+    if (btn) btn.hidden = !hasGeo || geoPermState === 'granted';
+    let permText = 'не запрашивалась';
+    if (geoPermState === 'granted') permText = 'разрешена ✅';
+    else if (geoPermState === 'denied') permText = 'запрещена ❌';
+    statusEl.textContent = `Геолокация: ${hasGeo ? permText : 'не поддерживается'}. Напоминания о парах приходят только в радиусе ${geoConfig.radius} м от университета.`;
+    if (lastPos) {
+      const d = geoDistance();
+      const distText = d === null ? '' : `Вы примерно в ${d >= 1000 ? (d / 1000).toFixed(1).replace('.', ',') + ' км' : d + ' м'} от университета — `;
+      const inside = d !== null && d <= geoConfig.radius;
+      const ageMin = Math.max(0, Math.round((Date.now() - lastPos.at) / 60000));
+      infoEl.textContent = `${distText}${inside ? 'напоминания разрешены ✅' : 'напоминания придут, когда подойдёте ближе'}. Точка ${ageMin ? ageMin + ' мин назад' : 'только что'}.`;
+    } else {
+      infoEl.textContent = 'Нажмите «Проверить, где я», чтобы определить местоположение.';
+    }
+  }
+  function refreshGeoPermission() {
+    try {
+      if (typeof navigator === 'undefined' || !navigator.permissions || !navigator.permissions.query) return;
+      navigator.permissions.query({ name: 'geolocation' }).then((res) => {
+        geoPermState = res && res.state ? res.state : 'unknown';
+        updateGeoUI();
+        if (res && typeof res.addEventListener === 'function') {
+          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); });
+        }
+      }).catch(() => {});
+    } catch (e) {}
+  }
+  function refreshGeoPosition(manual) {
+    if (geoBusy) return;
+    const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
+    if (!geo) { if (manual) showToast('Геолокация не поддерживается'); updateGeoUI(); return; }
+    const now = Date.now();
+    if (!manual && now - geoLastRefresh < 60000) return;
+    geoLastRefresh = now;
+    geoBusy = true;
+    try {
+      geo.getCurrentPosition((pos) => {
+        geoBusy = false;
+        const c = pos && pos.coords;
+        if (!c) return;
+        lastPos = { lat: Number(c.latitude), lon: Number(c.longitude), at: Date.now(), acc: Math.round(Number(c.accuracy) || 0) };
+        geoPermState = 'granted';
+        try { localStorage.setItem(POS_KEY, JSON.stringify(lastPos)); } catch (e) {}
+        updateGeoUI();
+        scheduleNetPublish();
+        if (manual) {
+          const d = geoDistance();
+          const inside = d !== null && d <= geoConfig.radius;
+          if (geoConfigured() && d !== null) {
+            logEvent('geo_check', `Проверил геолокацию: ${d} м от университета (${inside ? 'рядом' : 'далеко'})`);
+            showToast(inside ? `Вы рядом с университетом (${d} м) ✅` : `Вы в ${d} м от университета — напоминания придут ближе`);
+          } else {
+            showToast('Местоположение определено');
+          }
+        }
+      }, (err) => {
+        geoBusy = false;
+        if (err && err.code === 1) geoPermState = 'denied';
+        updateGeoUI();
+        if (manual) showToast(err && err.code === 1 ? 'Разрешите доступ к геолокации в настройках' : 'Не удалось определить местоположение');
+      }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
+    } catch (e) { geoBusy = false; }
+  }
+  function setupGeo() {
+    refreshGeoPermission();
+    updateGeoUI();
+    const allow = $('geoAllowBtn');
+    if (allow) allow.addEventListener('click', () => {
+      if (window.ParyNative && typeof window.ParyNative.requestLocationPermission === 'function') {
+        // В APK сначала спрашиваем системное разрешение, потом уже определяем точку.
+        try { window.ParyNative.requestLocationPermission(); } catch (e) {}
+        setTimeout(() => {
+          geoLastRefresh = 0;
+          if (window.ParyNative && typeof window.ParyNative.getStatus === 'function') updateNativeStatus();
+          refreshGeoPermission();
+          if (geoConfigured()) refreshGeoPosition(false);
+        }, 2500);
+        return;
+      }
+      refreshGeoPosition(true);
+    });
+    const check = $('geoCheckBtn');
+    if (check) check.addEventListener('click', () => refreshGeoPosition(true));
+    if (geoConfigured()) refreshGeoPosition(false);
+  }
+
+  let net = null;
+  let netConnected = false;
+  let netPubTimer = null;
+  function buildNetSnapshot() {
+    const now = Date.now();
+    const dist = geoDistance();
+    const geo = {
+      enabled: !!geoConfig.enabled,
+      lat: geoConfig.lat,
+      lon: geoConfig.lon,
+      radius: geoConfig.radius
+    };
+    if (lastPos) {
+      geo.lastLat = lastPos.lat;
+      geo.lastLon = lastPos.lon;
+      geo.lastAt = lastPos.at;
+      geo.distance = dist;
+      geo.inside = dist !== null && dist <= geoConfig.radius;
+    }
+    const s = activeSchedule();
+    return {
+      v: 1,
+      deviceId: getDeviceId(),
+      name: String(state.profile && state.profile.name || '').slice(0, 60),
+      group: String(state.profile && state.profile.group || '').slice(0, 60),
+      platform: window.ParyNative ? 'android' : 'web',
+      updatedAt: now,
+      activeTab: currentTab,
+      activeScheduleId: state.activeScheduleId,
+      activeScheduleName: s ? s.name : '',
+      schedules: state.schedules.map((sch) => ({
+        id: sch.id,
+        name: sch.name,
+        classes: (sch.classes || []).map((c) => ({
+          subject: c.subject, day: c.day, start: c.start, end: c.end,
+          room: c.room, teacher: c.teacher, parity: c.parity
+        }))
+      })),
+      stats: {
+        debtsOpen: state.debts.filter((d) => d.status !== 'done').length,
+        debtsDone: state.debts.filter((d) => d.status === 'done').length,
+        teachers: state.teachers.length,
+        presenceDays: state.teachers.reduce((n, t) => n + ((t.presence && t.presence.length) || 0), 0)
+      },
+      notifications: {
+        enabled: !!state.notifications.enabled,
+        morning: !!state.notifications.morning.enabled,
+        after4: !!state.notifications.after4.enabled,
+        beforeClass: !!state.notifications.beforeClass.enabled,
+        beforePresence: !!state.notifications.beforePresence.enabled
+      },
+      geo,
+      events: loadEvents().slice(-25)
+    };
+  }
+  function publishNetSnapshot() {
+    if (!net) return;
+    try { net.publishSnapshot(buildNetSnapshot()); } catch (e) {}
+  }
+  function scheduleNetPublish() {
+    if (!net) return;
+    if (netPubTimer) clearTimeout(netPubTimer);
+    netPubTimer = setTimeout(() => { netPubTimer = null; publishNetSnapshot(); }, 1200);
+  }
+  function updateNetStatusUI() {
+    const el = $('netStatusText');
+    if (!el) return;
+    if (!netRoom()) { el.textContent = 'Общая сеть: не настроена — данные остаются только на этом устройстве.'; return; }
+    if (!net) { el.textContent = 'Общая сеть: подключение…'; return; }
+    el.textContent = netConnected
+      ? 'Общая сеть: подключено ✅ Админ видит ваше расписание и последние действия.'
+      : 'Общая сеть: нет связи с брокером, пробуем снова…';
+  }
+  function setupNet() {
+    const c = netConfig();
+    const room = netRoom();
+    if (!room || !window.ParyNet || typeof window.ParyNet.connect !== 'function') { updateNetStatusUI(); return; }
+    net = window.ParyNet.connect({
+      room,
+      brokers: Array.isArray(c.brokers) ? c.brokers : [],
+      clientId: getDeviceId(),
+      onConfig: (cfg) => applyGeoConfigFromNet(cfg),
+      onPing: () => { publishNetSnapshot(); },
+      onStatus: (st) => {
+        netConnected = !!(st && st.connected);
+        updateNetStatusUI();
+        if (netConnected) publishNetSnapshot();
+      }
+    });
+    try { logEvent('app_open', 'Открыл приложение'); } catch (e) {}
+    publishNetSnapshot();
+    setInterval(() => { if (document.visibilityState === 'visible') publishNetSnapshot(); }, 60000);
   }
 
   // ---------------- UI-хелперы ----------------
@@ -318,7 +642,12 @@
   let currentTab = 'schedule';
 
   function switchTab(tab) {
+    const prev = currentTab;
     currentTab = tab;
+    if (prev !== tab && typeof logEvent === 'function') {
+      const names = { schedule: 'Расписание', debts: 'Долги', teachers: 'Преподаватели' };
+      logEvent('tab', `Открыл раздел «${names[tab] || tab}»`);
+    }
     document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.dataset.tab !== tab; });
     document.querySelectorAll('.nav-btn').forEach((b) => {
       const on = b.dataset.nav === tab;
@@ -638,9 +967,14 @@
   }
 
   function applyUiScale() {
+    // Интерфейс всегда занимает весь экран в масштабе 100%: CSS-zoom на html
+    // раньше сдвигал и «качал» вёрстку, поэтому больше его не применяем.
     const scale = clampInt(state.uiScale, 80, 130, 100);
     const root = document.documentElement;
-    if (root && root.style) root.style.zoom = String(scale / 100);
+    if (root && root.style) {
+      root.style.zoom = '';
+      if (typeof root.style.removeProperty === 'function') root.style.removeProperty('zoom');
+    }
     const label = $('uiScaleValue');
     if (label) label.textContent = scale + '%';
     const range = $('uiScaleRange');
@@ -705,6 +1039,7 @@
       schedule.classes.push({ id: uid(), ...data });
     }
     saveState();
+    logEvent(id ? 'class_edit' : 'class_add', `${id ? 'Изменил' : 'Добавил'} пару: ${subject} (${DAY_SHORT[day]} ${start})`);
     selectedDay = day;
     closeDialog($('classDialog'));
     renderSchedule();
@@ -727,6 +1062,7 @@
       if (confirm(`Удалить пару «${item.subject}»?`)) {
         schedule.classes = schedule.classes.filter((c) => c.id !== id);
         saveState();
+        logEvent('class_delete', `Удалил пару: ${item.subject}`);
         renderSchedule();
         showToast('Пара удалена');
       }
@@ -770,6 +1106,7 @@
       state.debts.push({ id: uid(), ...data });
     }
     saveState();
+    logEvent(id ? 'debt_edit' : 'debt_add', `${id ? 'Изменил' : 'Добавил'} долг: ${subject}`);
     closeDialog($('debtDialog'));
     renderDebts();
     showToast(id ? 'Долг обновлён' : 'Долг добавлен');
@@ -786,6 +1123,7 @@
     if (btn.dataset.action === 'toggle-debt') {
       item.status = item.status === 'done' ? 'open' : 'done';
       saveState();
+      logEvent('debt_toggle', `${item.status === 'done' ? 'Сдал' : 'Вернул в работу'} долг: ${item.subject}`);
       renderDebts();
     } else if (btn.dataset.action === 'edit-debt') {
       openDebtDialog(id);
@@ -793,6 +1131,7 @@
       if (confirm(`Удалить долг «${item.subject}»?`)) {
         state.debts = state.debts.filter((d) => d.id !== id);
         saveState();
+        logEvent('debt_delete', `Удалил долг: ${item.subject}`);
         renderDebts();
         showToast('Долг удалён');
       }
@@ -877,6 +1216,7 @@
       state.teachers.push({ id: uid(), ...data });
     }
     saveState();
+    logEvent(id ? 'teacher_edit' : 'teacher_add', `${id ? 'Изменил' : 'Добавил'} преподавателя: ${name}`);
     closeDialog($('teacherDialog'));
     renderTeachersList();
     renderTeacherDatalist();
@@ -897,6 +1237,7 @@
       if (confirm(`Удалить преподавателя «${item.name}»? Пары и долги останутся без изменений.`)) {
         state.teachers = state.teachers.filter((t) => t.id !== id);
         saveState();
+        logEvent('teacher_delete', `Удалил преподавателя: ${item.name}`);
         renderTeachersList();
         renderTeacherDatalist();
         showToast('Преподаватель удалён');
@@ -928,6 +1269,7 @@
       state.activeScheduleId = s.id;
     }
     saveState();
+    logEvent(id ? 'schedule_rename' : 'schedule_add', `${id ? 'Переименовал' : 'Создал'} расписание: ${name}`);
     closeDialog($('scheduleDialog'));
     renderSchedule();
     showToast(id ? 'Расписание переименовано' : 'Расписание создано');
@@ -936,6 +1278,7 @@
   $('scheduleSelect').addEventListener('change', (e) => {
     state.activeScheduleId = e.target.value;
     saveState();
+    logEvent('schedule_switch', `Выбрал расписание: ${activeSchedule() ? activeSchedule().name : ''}`);
     renderSchedule();
   });
   $('scheduleMenuBtn').addEventListener('click', () => openDialog($('scheduleMenuDialog')));
@@ -954,6 +1297,7 @@
       state.schedules = state.schedules.filter((x) => x.id !== s.id);
       state.activeScheduleId = state.schedules[0].id;
       saveState();
+      logEvent('schedule_delete', `Удалил расписание: ${s.name}`);
       closeDialog($('scheduleMenuDialog'));
       renderSchedule();
       showToast('Расписание удалено');
@@ -1278,6 +1622,7 @@
     });
     selectedDay = dayIndex(new Date());
     saveState();
+    logEvent('share_import', `Сохранил расписание из ссылки: ${clean.name} (${clean.classes.length} пар)`);
     return clean.classes.length;
   }
 
@@ -1357,6 +1702,7 @@
 
   async function openShareDialog() {
     const dlg = $('shareDialog');
+    logEvent('share', `Открыл шаринг расписания: ${activeSchedule().name}`);
     const seq = ++shareRenderSeq;
     $('shareTitle').textContent = `Поделиться: ${activeSchedule().name}`;
     $('shareLink').value = 'Генерация ссылки…';
@@ -2073,6 +2419,7 @@
       return;
     }
     const task = typed || 'Разбери приложенный файл и подготовь расписание.';
+    logEvent('ai_request', `Запрос к ИИ: ${(typed || 'разбор файла').slice(0, 100)}${aiFile ? ' (' + aiFile.name + ')' : ''}`);
     const pendingClasses = aiPending && Array.isArray(aiPending.classes) ? aiPending.classes : null;
     aiPending = null;
     const resultBox = $('aiResult');
@@ -2151,6 +2498,7 @@
     const days = new Set(classes.map((c) => c.day));
     if (classes.length && !days.has(selectedDay)) selectedDay = classes[0].day;
     saveState();
+    logEvent('ai_apply', `${createNew ? 'Создал' : 'Обновил'} расписание из ответа ИИ: ${target.name} (${classes.length} пар)`);
     renderAll();
     if (currentTab !== 'schedule') switchTab('schedule');
     showToast(createNew ? 'Создано новое расписание' : 'Расписание обновлено');
@@ -2318,10 +2666,16 @@
     $('beforePresenceMinutes').value = n.beforePresence.minutes;
     renderDayChips($('beforePresenceDays'), n.beforePresence.days);
     updatePermissionUI();
+    const prof = state.profile || {};
+    if ($('profileNameInput')) $('profileNameInput').value = prof.name || '';
+    if ($('profileGroupInput')) $('profileGroupInput').value = prof.group || '';
+    updateGeoUI();
+    updateNetStatusUI();
   }
   function readSettingsFromUI() {
     state.uiScale = clampInt($('uiScaleRange').value, 80, 130, 100);
     applyUiScale();
+    const nBefore = JSON.stringify(state.notifications);
     const n = state.notifications;
     n.enabled = $('notifyEnabled').checked;
     n.sound = $('notifySound').checked;
@@ -2342,6 +2696,16 @@
     $('beforePresenceMinutes').value = bp;
     n.beforePresence.minutes = bp;
     n.beforePresence.days = getCheckedDays($('beforePresenceDays'));
+    if (JSON.stringify(state.notifications) !== nBefore) {
+      logEvent('settings', n.enabled ? 'Изменил настройки напоминаний' : 'Выключил напоминания');
+    }
+    const pn = $('profileNameInput') ? String($('profileNameInput').value || '').trim().slice(0, 60) : '';
+    const pg = $('profileGroupInput') ? String($('profileGroupInput').value || '').trim().slice(0, 60) : '';
+    const prevP = state.profile || {};
+    if (pn !== (prevP.name || '') || pg !== (prevP.group || '')) {
+      state.profile = { name: pn, group: pg };
+      logEvent('profile', pg ? `Профиль: ${pn || 'без имени'} · ${pg}` : `Профиль: ${pn || 'без имени'}`);
+    }
     saveState();
   }
   $('openSettingsBtn').addEventListener('click', () => {
@@ -2562,9 +2926,13 @@
     const now = Date.now();
     const start = startOfDay(new Date());
     const horizon = Math.max(1, Math.min(30, days || 14));
-    const push = (id, at, title, body) => {
+    const geo = geoConfigured() ? { lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius } : null;
+    const push = (id, at, title, body, needsGeo) => {
       if (!Number.isFinite(at) || at <= now + 15000) return;
-      out.push({ id, at, title, body: String(body || '').slice(0, 1500) });
+      const item = { id, at, title, body: String(body || '').slice(0, 1500) };
+      // Напоминания о парах в APK проверяют геозону перед показом.
+      if (needsGeo && geo) item.geo = geo;
+      out.push(item);
     };
     for (let i = 0; i < horizon; i++) {
       const d = addDays(start, i);
@@ -2575,7 +2943,7 @@
       if (n.morning && n.morning.enabled && n.morning.days.includes(day)) {
         const t = timeToMin(n.morning.time);
         if (t != null) {
-          push(`morning:${iso}`, midnight + t * 60000, 'Доброе утро! Расписание на сегодня', buildMorningTextFor(d));
+          push(`morning:${iso}`, midnight + t * 60000, 'Доброе утро! Расписание на сегодня', buildMorningTextFor(d), true);
         }
       }
 
@@ -2583,10 +2951,10 @@
         const classes = classesForDate(d);
         if (classes.length >= 4) {
           const end = timeToMin(classes[3].end);
-          if (end != null) push(`after4:${iso}`, midnight + end * 60000, 'После 4-й пары', buildAfter4TextFor(d));
+          if (end != null) push(`after4:${iso}`, midnight + end * 60000, 'После 4-й пары', buildAfter4TextFor(d), true);
         } else if (n.after4.fallbackEnabled) {
           const t = timeToMin(n.after4.fallbackTime);
-          if (t != null) push(`after4:${iso}`, midnight + t * 60000, 'Пора проверить долги', buildAfter4TextFor(d));
+          if (t != null) push(`after4:${iso}`, midnight + t * 60000, 'Пора проверить долги', buildAfter4TextFor(d), true);
         }
       }
 
@@ -2595,7 +2963,7 @@
           const startMin = timeToMin(c.start);
           if (startMin == null) return;
           const at = midnight + (startMin - n.beforeClass.minutes) * 60000;
-          push(`class:${iso}:${c.id}`, at, 'Скоро пара', buildBeforeClassText(c, n.beforeClass.minutes));
+          push(`class:${iso}:${c.id}`, at, 'Скоро пара', buildBeforeClassText(c, n.beforeClass.minutes), true);
         });
       }
 
@@ -2622,7 +2990,12 @@
     const run = () => {
       nativeSyncTimer = null;
       try {
-        const plan = { version: 1, generatedAt: Date.now(), reminders: buildReminderPlan(30) };
+        const plan = {
+          version: 1,
+          generatedAt: Date.now(),
+          geo: geoConfigured() ? { lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius } : null,
+          reminders: buildReminderPlan(30)
+        };
         window.ParyNative.setReminders(JSON.stringify(plan));
       } catch (e) {}
     };
@@ -2650,6 +3023,14 @@
         st.notifications ? 'Уведомления: разрешены ✅' : 'Уведомления: не разрешены ❌',
         st.exact ? 'Точные будильники: разрешены ✅' : 'Точные будильники: не разрешены ❌'
       ];
+      if (st.location !== undefined) {
+        parts.push(st.location ? 'Геолокация: разрешена ✅' : 'Геолокация: не разрешена ❌');
+        if (st.location) {
+          parts.push(st.locationBackground === false
+            ? 'Фоновая геолокация: выберите «Всегда» в разрешениях ⚠️'
+            : 'Фоновая геолокация: разрешена ✅');
+        }
+      }
       el.textContent = parts.join(' · ');
       el.className = 'muted small' + (st.notifications && st.exact ? '' : ' native-warn');
     } catch (e) {}
@@ -2674,6 +3055,7 @@
         try { window.ParyNative[method](); } catch (e) {}
       });
     };
+    bind('nativeLocationBtn', 'requestLocationPermission');
     bind('nativeExactAlarmBtn', 'openExactAlarmSettings');
     bind('nativeAppSettingsBtn', 'openAppSettings');
     bind('nativeAutostartBtn', 'openAutostartSettings');
@@ -2685,11 +3067,26 @@
 
   window.__parySyncNative = (immediate) => syncNativeReminders(immediate !== false);
   window.__paryUpdateNativeStatus = updateNativeStatus;
+  // Вызывается из Android при возврате в приложение (после выдачи разрешений).
+  window.__paryOnNativeResume = () => {
+    updateNativeStatus();
+    refreshGeoPermission();
+    geoLastRefresh = 0;
+    if (geoConfigured()) refreshGeoPosition(false);
+    checkReminders();
+    scheduleNetPublish();
+  };
   window.__paryBuildReminderPlan = buildReminderPlan;
+  window.__paryBuildNetSnapshot = buildNetSnapshot;
+  window.__paryGeoAllowsReminder = geoAllowsReminder;
+  window.__paryApplyGeoConfig = applyGeoConfigFromNet;
+  window.__paryRefreshGeoPosition = refreshGeoPosition;
 
   function checkReminders() {
     const n = state.notifications;
     if (!n || !n.enabled) return;
+    if (geoConfigured()) refreshGeoPosition(false);
+    const geoOk = geoAllowsReminder();
     const now = new Date();
     const today = toISODate(now);
     const day = dayIndex(now);
@@ -2704,8 +3101,10 @@
     if (fired.date !== today) { fired.date = today; fired.keys = []; }
 
     let changed = false;
-    const fireOnce = (key, title, body, tag) => {
+    const fireOnce = (key, title, body, tag, needsGeo) => {
       if (fired.keys.includes(key)) return;
+      // Напоминания о парах — только когда студент рядом с университетом.
+      if (needsGeo && !geoOk) return;
       fired.keys.push(key);
       changed = true;
       deliverNotification(title, body, tag || key);
@@ -2713,7 +3112,7 @@
 
     // 1) Утреннее
     if (n.morning && n.morning.enabled && n.morning.days.includes(day) && due(n.morning.time, 2)) {
-      fireOnce(`morning:${today}`, 'Доброе утро! Расписание на сегодня', buildMorningText(), 'pary-morning');
+      fireOnce(`morning:${today}`, 'Доброе утро! Расписание на сегодня', buildMorningText(), 'pary-morning', true);
     }
 
     // 2) После 4-й пары
@@ -2724,11 +3123,11 @@
         if (fourthEnd != null) {
           const diff = nowSec / 60 - fourthEnd;
           if (diff >= 0 && diff < 2) {
-            fireOnce(`after4:${today}`, 'После 4-й пары', buildAfter4Text(), 'pary-after4');
+            fireOnce(`after4:${today}`, 'После 4-й пары', buildAfter4Text(), 'pary-after4', true);
           }
         }
       } else if (n.after4.fallbackEnabled && due(n.after4.fallbackTime, 2)) {
-        fireOnce(`after4:${today}`, 'Пора проверить долги', buildAfter4Text(), 'pary-after4');
+        fireOnce(`after4:${today}`, 'Пора проверить долги', buildAfter4Text(), 'pary-after4', true);
       }
     }
 
@@ -2741,7 +3140,7 @@
         const targetMin = startMin - n.beforeClass.minutes;
         const diff = nowSec / 60 - targetMin;
         if (diff >= 0 && diff < 2) {
-          fireOnce(`class:${today}:${c.id}`, 'Скоро пара', buildBeforeClassText(c, n.beforeClass.minutes), 'pary-class-' + c.id);
+          fireOnce(`class:${today}:${c.id}`, 'Скоро пара', buildBeforeClassText(c, n.beforeClass.minutes), 'pary-class-' + c.id, true);
         }
       });
     }
@@ -2773,6 +3172,7 @@
       updatePermissionUI();
     }
     deliverNotification('Проверка уведомления', 'Если вы видите это сообщение — напоминания работают ✅', 'pary-test');
+    logEvent('notify_test', 'Проверил уведомление');
   });
 
   // ---------------- PWA ----------------
@@ -2833,11 +3233,12 @@
     if (!confirm('Сбросить все данные? Будут удалены расписания, долги, преподаватели и настройки на этом устройстве.')) return;
     if (!confirm('Точно сбросить? Это действие нельзя отменить.')) return;
     state = defaultState();
-    try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(FIRED_KEY); } catch (e) {}
+    try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(FIRED_KEY); localStorage.removeItem(EVENTS_KEY); } catch (e) {}
     saveState();
     selectedDay = dayIndex(new Date());
     closeDialog($('settingsDialog'));
     renderAll();
+    logEvent('reset', 'Сбросил все данные на устройстве');
     showToast('Все данные сброшены');
   });
 
@@ -3035,7 +3436,9 @@
     pickInitialDay();
     renderAll();
     setupMusic();
+    setupGeo();
     setupNative();
+    setupNet();
     updatePermissionUI();
     handleShareHash();
     window.addEventListener('hashchange', handleShareHash);
@@ -3056,10 +3459,12 @@
     setInterval(checkReminders, 15000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        if (geoConfigured()) refreshGeoPosition(false);
         checkReminders();
         updatePermissionUI();
         updateNativeStatus();
         syncNativeReminders(false);
+        scheduleNetPublish();
       }
     });
   }

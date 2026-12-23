@@ -24,11 +24,13 @@ jobs:
       - name: Prepare site
         env:
           GEMINI_SHARED_KEY: ${{ secrets.GEMINI_SHARED_KEY }}
+          PARY_NET_ROOM: ${{ secrets.PARY_NET_ROOM }}
+          PARY_ADMIN_PIN_HASH: ${{ secrets.PARY_ADMIN_PIN_HASH }}
         run: |
           mkdir -p _site
           cp index.html styles.css app.js preset.js sw.js manifest.webmanifest .nojekyll README.md _site/
+          cp net.js ai-config.js admin-config.js admin.html admin.js admin.css _site/
           cp -r vendor icons apk _site/
-          cp ai-config.js _site/ai-config.js
           python3 - <<'PY'
           import os, pathlib, re
           key = os.environ.get('GEMINI_SHARED_KEY', '').strip()
@@ -39,6 +41,17 @@ jobs:
               raise SystemExit('sharedKey not found in ai-config.js')
           p.write_text(s2, encoding='utf-8')
           print('ai-config.js prepared, shared key present:', bool(key))
+
+          room = os.environ.get('PARY_NET_ROOM', '').strip()
+          pin_hash = os.environ.get('PARY_ADMIN_PIN_HASH', '').strip().lower()
+          p = pathlib.Path('_site/admin-config.js')
+          s = p.read_text(encoding='utf-8')
+          s, n1 = re.subn(r"room: '[^']*'", "room: '" + room + "'", s, count=1)
+          s, n2 = re.subn(r"pinHash: '[^']*'", "pinHash: '" + pin_hash + "'", s, count=1)
+          if n1 != 1 or n2 != 1:
+              raise SystemExit('room/pinHash not found in admin-config.js')
+          p.write_text(s, encoding='utf-8')
+          print('admin-config.js prepared, room present:', bool(room), 'pin hash present:', bool(pin_hash))
           PY
 
       - name: Setup Pages

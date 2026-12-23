@@ -1,5 +1,5 @@
 /* Офлайн-кэш для PWA «Пары» */
-const CACHE_NAME = 'pary-shell-v10';
+const CACHE_NAME = 'pary-shell-v11';
 const ASSETS = [
   './',
   './index.html',
@@ -7,6 +7,8 @@ const ASSETS = [
   './app.js',
   './preset.js',
   './ai-config.js',
+  './admin-config.js',
+  './net.js',
   './vendor/qrcode.js',
   './manifest.webmanifest',
   './icons/icon-192.png',

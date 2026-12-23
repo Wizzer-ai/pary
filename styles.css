@@ -57,18 +57,25 @@
 
 * { box-sizing: border-box; }
 
-html { -webkit-text-size-adjust: 100%; }
+html {
+  -webkit-text-size-adjust: 100%;
+  width: 100%;
+  min-height: 100%;
+  overflow-x: hidden;
+  background: var(--bg);
+}
 
 body {
   margin: 0;
+  width: 100%;
   min-height: 100dvh;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
   font-size: 16px;
   line-height: 1.45;
-  display: flex;
-  justify-content: center;
+  display: block;
+  overflow-x: hidden;
 }
 
 h1, h2, h3, p { margin: 0; }
@@ -92,8 +99,9 @@ button { -webkit-tap-highlight-color: transparent; }
 .app {
   position: relative;
   width: 100%;
-  max-width: 760px;
+  max-width: none;
   min-height: 100dvh;
+  margin: 0;
   padding-bottom: calc(86px + env(safe-area-inset-bottom));
 }
 
@@ -592,10 +600,12 @@ main { padding: 0 16px; }
 /* ================= Нижняя навигация ================= */
 .bottom-nav {
   position: fixed;
-  left: 50%;
+  left: 0;
+  right: 0;
   bottom: 0;
-  transform: translateX(-50%);
-  width: min(100%, 760px);
+  transform: none;
+  width: 100%;
+  max-width: none;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 4px;

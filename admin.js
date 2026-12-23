@@ -1,0 +1,502 @@
+/* ============================================================
+   Пары — админ-панель (без своего сервера)
+   Подключается к общей комнате устройств через ParyNet,
+   собирает снимки устройств и показывает пользователей, группы,
+   расписания, действия и настройку геозоны.
+   ============================================================ */
+(() => {
+  'use strict';
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (v) => String(v == null ? '' : v)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  const TAB_NAMES = { schedule: 'Расписание', debts: 'Долги', teachers: 'Преподаватели' };
+
+  function config() {
+    const c = window.PARY_NET_CONFIG;
+    return c && typeof c === 'object' ? c : {};
+  }
+  function netLib() {
+    return window.ParyNet || null;
+  }
+
+  // ---------------- Форматирование ----------------
+  function plural(n, forms) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return forms[2];
+    if (b > 1 && b < 5) return forms[1];
+    if (b === 1) return forms[0];
+    return forms[2];
+  }
+  function fmtAgo(ts, now) {
+    if (!ts) return 'нет данных';
+    const sec = Math.max(0, Math.round(((now || Date.now()) - ts) / 1000));
+    if (sec < 60) return 'только что';
+    const min = Math.round(sec / 60);
+    if (min < 60) return `${min} ${plural(min, ['минуту', 'минуты', 'минут'])} назад`;
+    const hrs = Math.round(min / 60);
+    if (hrs < 24) return `${hrs} ${plural(hrs, ['час', 'часа', 'часов'])} назад`;
+    const days = Math.round(hrs / 24);
+    if (days < 30) return `${days} ${plural(days, ['день', 'дня', 'дней'])} назад`;
+    return fmtDateTime(ts);
+  }
+  function fmtDateTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    return d.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  }
+  function fmtDistance(d) {
+    if (d == null || !Number.isFinite(Number(d))) return '';
+    const m = Number(d);
+    return m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' км' : m + ' м';
+  }
+  function deviceLabel(p) {
+    const name = String(p.name || '').trim();
+    const group = String(p.group || '').trim();
+    if (name && group) return `${name} · ${group}`;
+    if (name) return name;
+    if (group) return group;
+    return 'Без имени (' + String(p.deviceId || '').slice(0, 6) + ')';
+  }
+  function platformLabel(platform) {
+    return platform === 'android' ? 'Android-приложение' : 'Браузер / PWA';
+  }
+
+  // ---------------- Данные ----------------
+  const peers = new Map(); // deviceId -> snapshot
+  let mesh = null;
+  let connected = false;
+  let renderTimer = null;
+  let lastSummary = null;
+  const openDetails = new Set();
+  let geo = { enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 };
+
+  function loadGeo() {
+    const lib = netLib();
+    let g = Object.assign({}, config().geo || {});
+    try {
+      const saved = JSON.parse(localStorage.getItem('pary.admin.geo.v1') || 'null');
+      if (saved && typeof saved === 'object') {
+        const s = lib ? lib.normalizeGeo(saved) : saved;
+        if (s.lat !== null && s.lat !== undefined && (Number(s.updatedAt) || 0) >= (Number(g.updatedAt) || 0)) g = s;
+      }
+    } catch (e) {}
+    geo = lib ? lib.normalizeGeo(g) : Object.assign({ enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 }, g);
+  }
+  function saveGeo(g) {
+    const lib = netLib();
+    geo = lib ? lib.normalizeGeo(g) : Object.assign({ enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 }, g);
+    try { localStorage.setItem('pary.admin.geo.v1', JSON.stringify(geo)); } catch (e) {}
+  }
+
+  // ---------------- Вход по PIN ----------------
+  async function verifyPin(pin) {
+    const lib = netLib();
+    const hash = String(config().pinHash || '').trim().toLowerCase();
+    if (!hash) return true;
+    if (!lib) return false;
+    try {
+      const got = await lib.sha256Hex(String(pin || ''));
+      return got.toLowerCase() === hash;
+    } catch (e) { return false; }
+  }
+  function showLoginError(text) {
+    const el = $('adminLoginError');
+    if (!el) return;
+    el.textContent = text || '';
+    el.hidden = !text;
+  }
+  async function tryLogin() {
+    const pin = $('adminPinInput') ? $('adminPinInput').value : '';
+    if (String(config().pinHash || '').trim() && !pin) return showLoginError('Введите PIN');
+    const ok = await verifyPin(pin);
+    if (!ok) return showLoginError('Неверный PIN');
+    showLoginError('');
+    try { sessionStorage.setItem('pary.admin.ok', '1'); } catch (e) {}
+    unlock();
+  }
+  function unlock() {
+    const login = $('adminLogin');
+    const app = $('adminApp');
+    if (login) login.hidden = true;
+    if (app) app.hidden = false;
+    if (!config().room) {
+      setConn(false, 'Сеть не настроена');
+      renderAll();
+      return;
+    }
+    startMesh();
+    renderAll();
+  }
+  function logout() {
+    try { sessionStorage.removeItem('pary.admin.ok'); } catch (e) {}
+    if (mesh) { try { mesh.stop(); } catch (e) {} mesh = null; }
+    if ($('adminApp')) $('adminApp').hidden = true;
+    if ($('adminLogin')) $('adminLogin').hidden = false;
+  }
+
+  // ---------------- Сеть ----------------
+  function setConn(on, text) {
+    const el = $('connBadge');
+    if (!el) return;
+    el.textContent = text || (on ? 'В сети' : 'Нет связи');
+    el.className = 'admin-conn ' + (on ? 'is-on' : 'is-off');
+  }
+  function startMesh() {
+    const lib = netLib();
+    const c = config();
+    if (!lib || !c.room) { setConn(false, 'Сеть не настроена'); return; }
+    const adminId = 'admin' + Math.random().toString(36).slice(2, 10);
+    mesh = lib.connect({
+      room: c.room,
+      brokers: Array.isArray(c.brokers) ? c.brokers : [],
+      clientId: adminId,
+      onPeer: (snap) => {
+        const id = String(snap.deviceId || '');
+        if (!id) return;
+        const prev = peers.get(id);
+        if (!prev || (Number(snap.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) {
+          peers.set(id, snap);
+          scheduleRender();
+        }
+      },
+      onConfig: (cfg) => {
+        if (!cfg || typeof cfg !== 'object') return;
+        const g = lib.normalizeGeo(cfg.geo || cfg);
+        g.updatedAt = Number(cfg.updatedAt) || g.updatedAt || 0;
+        if (g.updatedAt && g.updatedAt < geo.updatedAt) return;
+        saveGeo(g);
+        updateGeoForm();
+        scheduleRender();
+      },
+      onPing: () => scheduleRender(),
+      onStatus: (st) => {
+        const was = connected;
+        connected = !!(st && st.connected);
+        if (connected) {
+          const n = (st.connectedBrokers || []).length;
+          setConn(true, `В сети (${n}/${st.total || n})`);
+          if (!was) { try { mesh.ping(); } catch (e) {} }
+        } else {
+          setConn(false, 'Нет связи с сетью…');
+        }
+      }
+    });
+    try { mesh.ping(); } catch (e) {}
+    setInterval(() => { try { mesh && mesh.ping(); } catch (e) {} }, 30000);
+    setInterval(() => { if ($('adminApp') && !$('adminApp').hidden) renderAll(); }, 15000);
+  }
+  function scheduleRender() {
+    if (renderTimer) clearTimeout(renderTimer);
+    renderTimer = setTimeout(() => { renderTimer = null; renderAll(); }, 250);
+  }
+
+  // ---------------- Рендер: расписания ----------------
+  function classLine(c) {
+    const day = DAY_SHORT[Number(c.day)] || '—';
+    const parity = c.parity === 'even' ? ' · чётная' : c.parity === 'odd' ? ' · нечётная' : '';
+    const meta = [];
+    if (c.room) meta.push('каб. ' + c.room);
+    if (c.teacher) meta.push(c.teacher);
+    return `<li><span class="c-day">${esc(day)} ${esc(c.start)}–${esc(c.end)}</span> · ${esc(c.subject)}${parity}${meta.length ? ` <span class="c-meta">· ${esc(meta.join(' · '))}</span>` : ''}</li>`;
+  }
+  function scheduleDetails(s, key) {
+    const classes = Array.isArray(s.classes) ? s.classes.slice().sort((a, b) => (a.day - b.day) || String(a.start).localeCompare(String(b.start))) : [];
+    const open = openDetails.has(key) ? ' open' : '';
+    return `<details class="admin-schedule" data-key="${esc(key)}"${open}>
+      <summary>${esc(s.name || 'Расписание')} <span>· ${classes.length} ${plural(classes.length, ['пара', 'пары', 'пар'])}</span></summary>
+      ${classes.length ? `<ul class="admin-classes">${classes.map(classLine).join('')}</ul>` : '<p class="admin-empty">Пары не добавлены</p>'}
+    </details>`;
+  }
+  function collectOpenDetails() {
+    document.querySelectorAll('details.admin-schedule[open]').forEach((d) => {
+      if (d.dataset && d.dataset.key) openDetails.add(d.dataset.key);
+    });
+  }
+
+  function eventsHtml(events, withWho, limit) {
+    const list = (events || []).slice(0, limit || 10);
+    if (!list.length) return '<p class="admin-empty">Пока нет действий</p>';
+    return `<ul class="admin-events">${list.map((e) => `<li>
+      <time>${esc(fmtDateTime(e.t))}</time>
+      ${withWho ? `<span class="ev-who">${esc(e.name || e.group || String(e.deviceId || '').slice(0, 6))}:</span>` : ''}
+      <span>${esc(e.text || e.type || '')}</span>
+    </li>`).join('')}</ul>`;
+  }
+
+  // ---------------- Рендер: пользователи ----------------
+  function geoLine(p) {
+    const g = p.geo && typeof p.geo === 'object' ? p.geo : {};
+    if (!g.enabled) return 'Геозона выключена';
+    if (g.lat === null || g.lat === undefined || g.lon === null || g.lon === undefined) return 'Координаты университета не заданы';
+    if (g.inside === true) return `Рядом с университетом (${fmtDistance(g.distance)})`;
+    if (g.inside === false) return `Далеко от университета (${fmtDistance(g.distance)})`;
+    return 'Местоположение ещё не определено';
+  }
+  function userCard(p, now) {
+    const name = String(p.name || '').trim();
+    const group = String(p.group || '').trim();
+    const schedules = Array.isArray(p.schedules) ? p.schedules : [];
+    const classesCount = schedules.reduce((n, s) => n + (Array.isArray(s.classes) ? s.classes.length : 0), 0);
+    const st = p.stats && typeof p.stats === 'object' ? p.stats : {};
+    const n = p.notifications && typeof p.notifications === 'object' ? p.notifications : {};
+    const g = p.geo && typeof p.geo === 'object' ? p.geo : {};
+    const isInside = g.inside === true;
+    const geoBadge = g.enabled && g.lat !== null && g.lat !== undefined
+      ? (isInside ? '<span class="admin-badge green">📍 возле универа</span>' : (g.inside === false ? '<span class="admin-badge warn">📍 далеко</span>' : '<span class="admin-badge">📍 нет точки</span>'))
+      : '';
+    const scheduleHtml = schedules.length
+      ? schedules.map((s, i) => scheduleDetails(s, p.deviceId + ':' + (s.id || i))).join('')
+      : '<p class="admin-empty">Расписания нет</p>';
+    const detailsKey = 'user:' + p.deviceId;
+    return `<article class="admin-user ${p.online ? 'is-online' : ''}">
+      <div class="admin-user-head">
+        <div class="admin-user-name">${esc(name || 'Без имени')}</div>
+        <div class="admin-badges">
+          <span class="admin-badge ${p.online ? 'green' : ''}">${p.online ? '● онлайн' : '○ ' + esc(fmtAgo(p.updatedAt, now))}</span>
+          ${group ? `<span class="admin-badge blue">${esc(group)}</span>` : '<span class="admin-badge">без группы</span>'}
+          ${geoBadge}
+        </div>
+      </div>
+      <div class="admin-meta">
+        <span>Устройство: <b>${esc(platformLabel(p.platform))}</b></span>
+        <span>Активность: <b>${esc(fmtAgo(p.updatedAt, now))}</b></span>
+        <span>Раздел: <b>${esc(TAB_NAMES[p.activeTab] || p.activeTab || '—')}</b></span>
+        <span>Пар: <b>${classesCount}</b> в ${schedules.length} ${plural(schedules.length, ['расписании', 'расписаниях', 'расписаниях'])}</span>
+        <span>Долги: <b>${Number(st.debtsOpen) || 0}</b> открыто</span>
+        <span>Преподавателей: <b>${Number(st.teachers) || 0}</b></span>
+        <span>Напоминания: <b>${n.enabled === false ? 'выключены' : 'включены'}</b></span>
+        <span>Геозона: <b>${esc(geoLine(p))}</b></span>
+      </div>
+      <div class="admin-schedules">${scheduleHtml}</div>
+      <details class="admin-schedule" data-key="${esc(detailsKey)}"${openDetails.has(detailsKey) ? ' open' : ''}>
+        <summary>Последние действия <span>· ${(p.events || []).length}</span></summary>
+        ${eventsHtml(p.events, false, 12)}
+      </details>
+    </article>`;
+  }
+  function renderUsers(summary, now) {
+    const box = $('usersList');
+    if (!box) return;
+    const q = String(($('userSearch') && $('userSearch').value) || '').trim().toLowerCase();
+    const list = summary.devices.filter((p) => {
+      if (!q) return true;
+      return [p.name, p.group, p.deviceId, p.platform].some((x) => String(x || '').toLowerCase().includes(q));
+    });
+    box.innerHTML = list.length
+      ? list.map((p) => userCard(p, now)).join('')
+      : `<p class="admin-empty">${summary.devices.length ? 'Никого не найдено по запросу.' : 'Пока нет данных с устройств. Как только студенты откроют приложение, они появятся здесь.'}</p>`;
+  }
+
+  // ---------------- Рендер: группы ----------------
+  function groupCard(g, now) {
+    const online = g.devices.filter((d) => d.online).length;
+    const schedulesHtml = g.schedules.length
+      ? g.schedules.map((s, i) => {
+          const who = s.devices.map((id) => {
+            const p = g.devices.find((x) => x.deviceId === id);
+            return p ? deviceLabel(p) : id;
+          });
+          return `<div class="admin-schedule">
+            <div class="admin-group-title">
+              <span><strong>${esc(s.name || 'Расписание')}</strong> <span class="muted small">· ${s.classes.length} ${plural(s.classes.length, ['пара', 'пары', 'пар'])}</span></span>
+              <span class="admin-badge ${g.schedules.length > 1 ? 'warn' : 'green'}">${g.schedules.length > 1 ? 'вариант ' + (i + 1) : 'у всех одинаковое'}</span>
+            </div>
+            <p class="muted small" style="margin:6px 0 0">У кого: ${esc(who.join(', '))}</p>
+            ${s.classes.length ? `<ul class="admin-classes">${s.classes.slice().sort((a, b) => (a.day - b.day) || String(a.start).localeCompare(String(b.start))).map(classLine).join('')}</ul>` : '<p class="admin-empty">Пары не добавлены</p>'}
+          </div>`;
+        }).join('')
+      : '<p class="admin-empty">Расписаний нет</p>';
+    const detailsKey = 'group:' + g.name;
+    return `<article class="admin-user ${online ? 'is-online' : ''}">
+      <div class="admin-user-head">
+        <div class="admin-user-name">${esc(g.name)}</div>
+        <div class="admin-badges">
+          <span class="admin-badge blue">${g.devices.length} ${plural(g.devices.length, ['студент', 'студента', 'студентов'])}</span>
+          <span class="admin-badge ${online ? 'green' : ''}">${online} онлайн</span>
+          <span class="admin-badge ${g.schedules.length > 1 ? 'warn' : ''}">${g.schedules.length} ${plural(g.schedules.length, ['вариант', 'варианта', 'вариантов'])} расписания</span>
+        </div>
+      </div>
+      <p class="muted small">Устройства: ${esc(g.devices.map(deviceLabel).join(', '))}</p>
+      <details class="admin-schedule" data-key="${esc(detailsKey)}"${openDetails.has(detailsKey) ? ' open' : ''}>
+        <summary>Показать расписания группы <span>· ${g.schedules.reduce((n, s) => n + s.classes.length, 0)} пар</span></summary>
+        <div class="admin-schedules" style="margin-top:8px">${schedulesHtml}</div>
+      </details>
+    </article>`;
+  }
+  function renderGroups(summary, now) {
+    const box = $('groupsList');
+    if (!box) return;
+    const ov = $('overviewGroups');
+    const empty = '<p class="admin-empty">Пока нет групп — студенты ещё не открыли приложение или не указали группу в настройках.</p>';
+    if (box) box.innerHTML = summary.groups.length ? summary.groups.map((g) => groupCard(g, now)).join('') : empty;
+    if (ov) {
+      ov.innerHTML = summary.groups.length
+        ? summary.groups.map((g) => `<div class="admin-schedule">
+            <div class="admin-group-title">
+              <strong>${esc(g.name)}</strong>
+              <span class="admin-badge ${g.schedules.length > 1 ? 'warn' : 'green'}">${g.devices.length} чел. · ${g.schedules.length} ${plural(g.schedules.length, ['вариант', 'варианта', 'вариантов'])}</span>
+            </div>
+            <ul class="admin-classes">${g.schedules.slice(0, 4).map((s, i) => `<li><span class="c-day">${esc(s.name || 'Расписание')}</span> — ${s.classes.length} ${plural(s.classes.length, ['пара', 'пары', 'пар'])}${g.schedules.length > 1 ? ' (вариант ' + (i + 1) + ')' : ''}</li>`).join('')}</ul>
+          </div>`).join('')
+        : empty;
+    }
+  }
+  function renderActivity(summary) {
+    const box = $('activityList');
+    if (box) {
+      box.innerHTML = summary.events.length
+        ? `<div class="admin-card">${eventsHtml(summary.events, true, 150)}</div>`
+        : '<p class="admin-empty">Пока нет действий. Здесь появятся входы в приложение, изменения расписания, запросы к ИИ и другие действия студентов.</p>';
+    }
+    const ov = $('overviewEvents');
+    if (ov) ov.innerHTML = eventsHtml(summary.events, true, 8);
+  }
+  function renderGeoDevices(summary) {
+    const box = $('geoDevices');
+    if (!box) return;
+    if (!summary.devices.length) { box.innerHTML = '<p class="admin-empty">Нет данных с устройств.</p>'; return; }
+    box.innerHTML = summary.devices.map((p) => {
+      const g = p.geo && typeof p.geo === 'object' ? p.geo : {};
+      const badge = !g.enabled
+        ? '<span class="admin-badge">геозона выключена</span>'
+        : (g.inside === true ? '<span class="admin-badge green">рядом</span>' : (g.inside === false ? '<span class="admin-badge warn">далеко</span>' : '<span class="admin-badge">нет точки</span>'));
+      const pos = g.lastLat !== undefined && g.lastLat !== null
+        ? `${Number(g.lastLat).toFixed(5)}, ${Number(g.lastLon).toFixed(5)} · ${esc(fmtDistance(g.distance))} · ${esc(fmtAgo(g.lastAt, Date.now()))}`
+        : 'точка ещё не определялась';
+      return `<div class="admin-schedule">
+        <div class="admin-group-title"><strong>${esc(deviceLabel(p))}</strong> ${badge}</div>
+        <p class="muted small" style="margin:6px 0 0">${pos}${p.platform === 'android' ? ' · Android' : ''}</p>
+      </div>`;
+    }).join('');
+  }
+
+  function renderAll() {
+    const lib = netLib();
+    if (!lib) return;
+    collectOpenDetails();
+    const now = Date.now();
+    const summary = lib.summarizePeers([...peers.values()], now);
+    lastSummary = summary;
+    const set = (id, v) => { const el = $(id); if (el) el.textContent = String(v); };
+    set('statTotal', summary.stats.total);
+    set('statOnline', summary.stats.online);
+    set('statGroups', summary.stats.groups);
+    set('statSchedules', summary.stats.schedules);
+    renderUsers(summary, now);
+    renderGroups(summary, now);
+    renderActivity(summary);
+    renderGeoDevices(summary);
+  }
+
+  // ---------------- Геозона ----------------
+  function updateGeoForm() {
+    const latEl = $('geoLat'), lonEl = $('geoLon'), radEl = $('geoRadius'), enEl = $('geoEnabled');
+    if (latEl) latEl.value = geo.lat !== null && geo.lat !== undefined ? geo.lat : '';
+    if (lonEl) lonEl.value = geo.lon !== null && geo.lon !== undefined ? geo.lon : '';
+    if (radEl) radEl.value = geo.radius || 300;
+    if (enEl) enEl.checked = geo.enabled !== false;
+    const status = $('geoStatus');
+    if (status) {
+      status.textContent = geo.lat !== null && geo.lat !== undefined
+        ? `Сейчас в сети: ${geo.enabled === false ? 'геозона выключена' : 'радиус ' + geo.radius + ' м'} · точка ${geo.lat}, ${geo.lon}` + (geo.updatedAt ? ` · обновлено ${fmtDateTime(geo.updatedAt)}` : '')
+        : 'Координаты университета ещё не заданы — напоминания приходят без проверки места.';
+    }
+    const link = $('geoMapLink');
+    if (link) {
+      if (geo.lat !== null && geo.lat !== undefined && geo.lon !== null && geo.lon !== undefined) {
+        link.href = `https://www.openstreetmap.org/?mlat=${encodeURIComponent(geo.lat)}&mlon=${encodeURIComponent(geo.lon)}#map=17/${encodeURIComponent(geo.lat)}/${encodeURIComponent(geo.lon)}`;
+        link.hidden = false;
+      } else {
+        link.hidden = true;
+      }
+    }
+  }
+  function saveGeoFromForm() {
+    const lib = netLib();
+    const status = $('geoStatus');
+    const lat = parseFloat(String(($('geoLat') && $('geoLat').value) || '').replace(',', '.'));
+    const lon = parseFloat(String(($('geoLon') && $('geoLon').value) || '').replace(',', '.'));
+    const radius = parseInt(($('geoRadius') && $('geoRadius').value) || '300', 10);
+    const enabled = $('geoEnabled') ? !!$('geoEnabled').checked : true;
+    if (!Number.isFinite(lat) || lat < -90 || lat > 90) { if (status) status.textContent = 'Укажите широту от -90 до 90 (например, 41.311081).'; return; }
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) { if (status) status.textContent = 'Укажите долготу от -180 до 180 (например, 69.240562).'; return; }
+    const next = { enabled, lat, lon, radius: Number.isFinite(radius) ? radius : 300, updatedAt: Date.now() };
+    const g = lib ? lib.normalizeGeo(next) : next;
+    saveGeo(Object.assign({}, g, { updatedAt: Date.now() }));
+    if (mesh) {
+      try { mesh.publishConfig({ geo: { enabled: g.enabled, lat: g.lat, lon: g.lon, radius: g.radius } }); } catch (e) {}
+      if (status) status.textContent = connected ? 'Сохранено и разослано устройствам ✅' : 'Сохранено локально; сеть недоступна — разошлём, как только появится связь.';
+    } else if (status) {
+      status.textContent = 'Сохранено локально, но сеть не запущена (нет room в admin-config.js).';
+    }
+    updateGeoForm();
+    renderAll();
+  }
+  function locateMe() {
+    const status = $('geoStatus');
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      if (status) status.textContent = 'Геолокация не поддерживается этим браузером.';
+      return;
+    }
+    if (status) status.textContent = 'Определяем местоположение…';
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const c = pos.coords;
+      if ($('geoLat')) $('geoLat').value = Number(c.latitude).toFixed(6);
+      if ($('geoLon')) $('geoLon').value = Number(c.longitude).toFixed(6);
+      if (status) status.textContent = `Моё местоположение: ${Number(c.latitude).toFixed(6)}, ${Number(c.longitude).toFixed(6)} (точность ~${Math.round(c.accuracy || 0)} м). Нажмите «Сохранить и разослать».`;
+    }, (err) => {
+      if (status) status.textContent = err && err.code === 1 ? 'Разрешите доступ к геолокации в браузере.' : 'Не удалось определить местоположение.';
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+  }
+
+  // ---------------- События интерфейса ----------------
+  function switchPanel(name) {
+    document.querySelectorAll('.admin-panel').forEach((p) => { p.hidden = p.dataset.apanel !== name; });
+    document.querySelectorAll('.admin-tab').forEach((b) => b.classList.toggle('is-active', b.dataset.atab === name));
+    window.scrollTo(0, 0);
+  }
+  function bind() {
+    const loginBtn = $('adminLoginBtn');
+    if (loginBtn) loginBtn.addEventListener('click', tryLogin);
+    const pin = $('adminPinInput');
+    if (pin) pin.addEventListener('keydown', (e) => { if (e.key === 'Enter') tryLogin(); });
+    document.querySelectorAll('.admin-tab').forEach((b) => b.addEventListener('click', () => switchPanel(b.dataset.atab)));
+    const refresh = $('refreshBtn');
+    if (refresh) refresh.addEventListener('click', () => { if (mesh) { try { mesh.ping(); } catch (e) {} } renderAll(); });
+    const logoutBtn = $('logoutBtn');
+    if (logoutBtn) logoutBtn.addEventListener('click', logout);
+    const search = $('userSearch');
+    if (search) search.addEventListener('input', () => { if (lastSummary) renderUsers(lastSummary, Date.now()); });
+    document.addEventListener('toggle', (e) => {
+      const d = e.target;
+      if (!d || !d.dataset || !d.dataset.key || !d.classList || !d.classList.contains('admin-schedule')) return;
+      if (d.open) openDetails.add(d.dataset.key); else openDetails.delete(d.dataset.key);
+    }, true);
+    const locate = $('geoLocateBtn');
+    if (locate) locate.addEventListener('click', locateMe);
+    const saveBtn = $('geoSaveBtn');
+    if (saveBtn) saveBtn.addEventListener('click', saveGeoFromForm);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { /* ничего */ } });
+  }
+
+  function init() {
+    loadGeo();
+    bind();
+    updateGeoForm();
+    let unlocked = false;
+    try { unlocked = sessionStorage.getItem('pary.admin.ok') === '1'; } catch (e) {}
+    if (unlocked) unlock();
+  }
+
+  // Экспорт для тестов/отладки
+  window.ParyAdmin = {
+    verifyPin, fmtAgo, fmtDistance, deviceLabel, fmtDateTime, plural,
+    get summary() { return lastSummary; }
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

@@ -1,0 +1,503 @@
+/* ============================================================
+   Пары — децентрализованная сеть устройств (без своего сервера).
+   Каждое устройство само публикует свой снимок (профиль, расписание,
+   события, геозону) в общую комнату через публичные MQTT-брокеры.
+   Админ-панель подписана на комнату и собирает снимки всех устройств.
+
+   Реализован минимальный MQTT 3.1.1 поверх WebSocket (QoS 0),
+   без внешних библиотек. Работает в браузере, WebView и Node.js 22+.
+   ============================================================ */
+(function (root) {
+  'use strict';
+
+  const enc = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+  const dec = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+
+  // ---------------- Кодирование/декодирование MQTT ----------------
+  function utf8Bytes(str) {
+    if (enc) return enc.encode(String(str));
+    throw new Error('TextEncoder is not available');
+  }
+  function utf8String(bytes) {
+    if (dec) return dec.decode(bytes);
+    throw new Error('TextDecoder is not available');
+  }
+  function concatBytes(parts) {
+    let total = 0;
+    for (const p of parts) total += p.length;
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const p of parts) { out.set(p, off); off += p.length; }
+    return out;
+  }
+  function encodeRemainingLength(len) {
+    const out = [];
+    let x = Math.max(0, len | 0);
+    do {
+      let b = x % 128;
+      x = Math.floor(x / 128);
+      if (x > 0) b |= 128;
+      out.push(b);
+    } while (x > 0);
+    return Uint8Array.from(out);
+  }
+  function decodeRemainingLength(buf, offset) {
+    let multiplier = 1, value = 0, i = offset;
+    while (i < buf.length) {
+      const b = buf[i++];
+      value += (b & 127) * multiplier;
+      if ((b & 128) === 0) return { value, bytes: i - offset };
+      multiplier *= 128;
+      if (multiplier > 128 * 128 * 128) return null;
+    }
+    return null;
+  }
+  function encodeString(str) {
+    const b = utf8Bytes(str);
+    if (b.length > 65535) throw new Error('MQTT string too long');
+    const out = new Uint8Array(2 + b.length);
+    out[0] = (b.length >> 8) & 255;
+    out[1] = b.length & 255;
+    out.set(b, 2);
+    return out;
+  }
+  function packet(typeFlags, bodyParts) {
+    const body = concatBytes(bodyParts);
+    return concatBytes([Uint8Array.of(typeFlags), encodeRemainingLength(body.length), body]);
+  }
+  function buildConnect(clientId, keepAlive) {
+    const vh = Uint8Array.of(0, 4, 0x4d, 0x51, 0x54, 0x54, 4, 0x02, ((keepAlive || 60) >> 8) & 255, (keepAlive || 60) & 255);
+    return packet(0x10, [vh, encodeString(clientId)]);
+  }
+  function buildSubscribe(packetId, topic) {
+    const id = Uint8Array.of((packetId >> 8) & 255, packetId & 255);
+    return packet(0x82, [id, encodeString(topic), Uint8Array.of(0)]);
+  }
+  function buildPublish(topic, payload, retain) {
+    return packet(retain ? 0x31 : 0x30, [encodeString(topic), utf8Bytes(payload)]);
+  }
+  function buildPingreq() { return Uint8Array.of(0xc0, 0x00); }
+  function buildDisconnect() { return Uint8Array.of(0xe0, 0x00); }
+
+  function parsePublish(payload) {
+    if (payload.length < 2) return null;
+    const tlen = (payload[0] << 8) | payload[1];
+    if (payload.length < 2 + tlen) return null;
+    const topic = utf8String(payload.subarray(2, 2 + tlen));
+    const body = payload.subarray(2 + tlen);
+    return { topic, payload: utf8String(body) };
+  }
+
+  // ---------------- MQTT-соединение поверх WebSocket ----------------
+  class MqttConnection {
+    constructor(url, opts) {
+      opts = opts || {};
+      this.url = url;
+      this.clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).slice(0, 40);
+      this.keepAlive = Math.max(15, Number(opts.keepAlive) || 45);
+      this.onPublish = opts.onPublish || function () {};
+      this.onStatus = opts.onStatus || function () {};
+      this.onConnect = opts.onConnect || function () {};
+      this.topics = new Set();
+      this.queue = new Map();
+      this.ws = null;
+      this.connected = false;
+      this.closed = false;
+      this.buf = new Uint8Array(0);
+      this.packetId = 1;
+      this.retry = 0;
+      this.pingTimer = null;
+      this.retryTimer = null;
+      this.WebSocketImpl = opts.WebSocket || root.WebSocket || (typeof WebSocket !== 'undefined' ? WebSocket : null);
+    }
+
+    _setTimer(fn, ms) {
+      const t = (root.setTimeout || setTimeout)(fn, ms);
+      return t;
+    }
+    _clearTimer(t) {
+      if (!t) return;
+      (root.clearTimeout || clearTimeout)(t);
+    }
+
+    connect() {
+      if (this.closed) return;
+      const WS = this.WebSocketImpl;
+      if (!WS) { this.onStatus(false, 'no-websocket'); return; }
+      let ws;
+      try {
+        ws = new WS(this.url, 'mqtt');
+      } catch (e) {
+        this._scheduleReconnect();
+        return;
+      }
+      this.ws = ws;
+      try { ws.binaryType = 'arraybuffer'; } catch (e) {}
+      ws.onopen = () => {
+        if (this.ws !== ws) return;
+        try { ws.send(buildConnect(this.clientId, this.keepAlive)); } catch (e) {}
+      };
+      ws.onmessage = (ev) => {
+        if (this.ws !== ws) return;
+        const data = ev.data;
+        if (!data) return;
+        let bytes;
+        if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
+        else if (ArrayBuffer.isView(data)) bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+        else return;
+        this._feed(bytes);
+      };
+      ws.onerror = () => {
+        if (this.ws !== ws) return;
+        try { ws.close(); } catch (e) {}
+      };
+      ws.onclose = () => {
+        if (this.ws !== ws) return;
+        this.ws = null;
+        this._onDown();
+      };
+    }
+
+    _onDown() {
+      const was = this.connected;
+      this.connected = false;
+      if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+      this.onStatus(false, was ? 'disconnected' : 'unreachable');
+      if (!this.closed) this._scheduleReconnect();
+    }
+
+    _scheduleReconnect() {
+      if (this.closed || this.retryTimer) return;
+      const delay = Math.min(30000, 2000 * Math.pow(2, Math.min(4, this.retry++)));
+      this.retryTimer = this._setTimer(() => {
+        this.retryTimer = null;
+        this.connect();
+      }, delay);
+    }
+
+    _feed(chunk) {
+      this.buf = this.buf.length ? concatBytes([this.buf, chunk]) : chunk.slice();
+      for (;;) {
+        if (this.buf.length < 2) return;
+        const header = this.buf[0];
+        const type = header >> 4;
+        const flags = header & 15;
+        const rl = decodeRemainingLength(this.buf, 1);
+        if (!rl) return;
+        const total = 1 + rl.bytes + rl.value;
+        if (this.buf.length < total) return;
+        const body = this.buf.subarray(1 + rl.bytes, total);
+        this.buf = this.buf.subarray(total);
+        this._handlePacket(type, flags, body);
+      }
+    }
+
+    _handlePacket(type, flags, body) {
+      if (type === 2) { // CONNACK
+        if (body.length >= 2 && body[1] === 0) {
+          this.connected = true;
+          this.retry = 0;
+          for (const t of this.topics) this._sendSubscribe(t);
+          for (const [topic, item] of this.queue) this._sendPublish(topic, item.payload, item.retain);
+          this.queue.clear();
+          if (this.pingTimer) clearInterval(this.pingTimer);
+          this.pingTimer = setInterval(() => {
+            if (this.connected) { try { this.ws && this.ws.send(buildPingreq()); } catch (e) {} }
+          }, Math.max(10000, (this.keepAlive - 10) * 1000));
+          this.onStatus(true, 'connected');
+          this.onConnect();
+        } else {
+          // Сервер не принял подключение (например, плохой clientId) — пробуем ещё раз.
+          try { this.ws && this.ws.close(); } catch (e) {}
+        }
+        return;
+      }
+      if (type === 3) { // PUBLISH (QoS 0)
+        const qos = (flags >> 1) & 3;
+        const parsed = parsePublish(body);
+        if (!parsed) return;
+        if (qos > 0) return; // мы подписываемся только на QoS 0
+        try { this.onPublish(parsed.topic, parsed.payload); } catch (e) {}
+        return;
+      }
+      // SUBACK (9), PINGRESP (13), UNSUBACK (11) — ничего не делаем
+    }
+
+    _sendSubscribe(topic) {
+      if (!this.ws || !this.connected) return;
+      const id = this.packetId = (this.packetId % 65000) + 1;
+      try { this.ws.send(buildSubscribe(id, topic)); } catch (e) {}
+    }
+    _sendPublish(topic, payload, retain) {
+      if (!this.ws || !this.connected) return false;
+      try { this.ws.send(buildPublish(topic, payload, !!retain)); return true; } catch (e) { return false; }
+    }
+
+    subscribe(topic) {
+      this.topics.add(topic);
+      if (this.connected) this._sendSubscribe(topic);
+    }
+    publish(topic, payload, retain) {
+      if (typeof payload !== 'string') payload = JSON.stringify(payload);
+      if (!this._sendPublish(topic, payload, retain)) {
+        this.queue.set(topic, { payload, retain: !!retain });
+        return false;
+      }
+      return true;
+    }
+    close() {
+      this.closed = true;
+      if (this.pingTimer) { clearInterval(this.pingTimer); this.pingTimer = null; }
+      this._clearTimer(this.retryTimer);
+      this.retryTimer = null;
+      const ws = this.ws;
+      this.ws = null;
+      this.connected = false;
+      if (ws) {
+        try { ws.readyState === 1 && ws.send(buildDisconnect()); } catch (e) {}
+        try { ws.close(); } catch (e) {}
+      }
+    }
+  }
+
+  // ---------------- География ----------------
+  function distanceMeters(lat1, lon1, lat2, lon2) {
+    const a = [lat1, lon1, lat2, lon2].map(Number);
+    if (!a.every(Number.isFinite)) return null;
+    const R = 6371000;
+    const toRad = (x) => x * Math.PI / 180;
+    const dLat = toRad(a[2] - a[0]);
+    const dLon = toRad(a[3] - a[1]);
+    const s1 = Math.sin(dLat / 2), s2 = Math.sin(dLon / 2);
+    const h = s1 * s1 + Math.cos(toRad(a[0])) * Math.cos(toRad(a[2])) * s2 * s2;
+    return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
+  }
+  function normalizeGeo(geo) {
+    const g = geo && typeof geo === 'object' ? geo : {};
+    const lat = Number(g.lat), lon = Number(g.lon);
+    const hasCoords = g.lat !== null && g.lat !== undefined && g.lat !== '' && Number.isFinite(lat)
+      && g.lon !== null && g.lon !== undefined && g.lon !== '' && Number.isFinite(lon)
+      && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+    const radius = Number.isFinite(Number(g.radius)) ? Math.min(5000, Math.max(50, Math.round(Number(g.radius)))) : 300;
+    return {
+      enabled: g.enabled !== false,
+      lat: hasCoords ? Math.round(lat * 1e6) / 1e6 : null,
+      lon: hasCoords ? Math.round(lon * 1e6) / 1e6 : null,
+      radius,
+      updatedAt: Number(g.updatedAt) || 0
+    };
+  }
+  function geoConfigured(geo) {
+    const g = normalizeGeo(geo);
+    return !!(g.enabled && g.lat !== null && g.lon !== null);
+  }
+  function insideGeo(point, geo) {
+    if (!point || !geoConfigured(geo)) return null;
+    const d = distanceMeters(point.lat, point.lon, normalizeGeo(geo).lat, normalizeGeo(geo).lon);
+    return d !== null && d <= normalizeGeo(geo).radius;
+  }
+
+  // ---------------- Сводка для админ-панели ----------------
+  function scheduleSignature(schedule) {
+    const cls = Array.isArray(schedule && schedule.classes) ? schedule.classes : [];
+    return cls.map((c) => [c.day, c.start, c.end, c.subject, c.room || '', c.parity || 'all'].join('|')).sort().join(';');
+  }
+  function latestPeers(peers) {
+    const map = new Map();
+    (peers || []).forEach((p) => {
+      if (!p || typeof p !== 'object') return;
+      const id = String(p.deviceId || '').slice(0, 64);
+      if (!id) return;
+      const prev = map.get(id);
+      if (!prev || (Number(p.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) map.set(id, p);
+    });
+    return [...map.values()].sort((a, b) => (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  }
+  function summarizePeers(peers, now) {
+    const ts = Number(now) || Date.now();
+    const list = latestPeers(peers).map((p) => {
+      const updatedAt = Number(p.updatedAt) || 0;
+      return Object.assign({}, p, {
+        online: ts - updatedAt < 3 * 60 * 1000,
+        lastSeenAgo: updatedAt ? Math.max(0, Math.round((ts - updatedAt) / 1000)) : null
+      });
+    });
+    const groupsMap = new Map();
+    const signatures = new Map();
+    list.forEach((p) => {
+      const gname = String(p.group || '').trim() || 'Без группы';
+      if (!groupsMap.has(gname)) groupsMap.set(gname, { name: gname, devices: [], schedules: [] });
+      const g = groupsMap.get(gname);
+      g.devices.push(p);
+      const seen = new Set();
+      (Array.isArray(p.schedules) ? p.schedules : []).forEach((s) => {
+        const sig = scheduleSignature(s);
+        if (seen.has(sig)) return;
+        seen.add(sig);
+        let entry = g.schedules.find((x) => x.sig === sig);
+        if (!entry) {
+          entry = { sig, name: s.name || 'Расписание', classes: Array.isArray(s.classes) ? s.classes : [], devices: [] };
+          g.schedules.push(entry);
+        }
+        entry.devices.push(p.deviceId);
+      });
+    });
+    const groups = [...groupsMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    groups.forEach((g) => {
+      g.schedules.forEach((s) => { signatures.set(s.sig, (signatures.get(s.sig) || 0) + 1); });
+    });
+    const events = [];
+    list.forEach((p) => {
+      (Array.isArray(p.events) ? p.events : []).forEach((e) => {
+        if (!e || typeof e !== 'object') return;
+        events.push({
+          t: Number(e.t) || 0,
+          type: String(e.type || ''),
+          text: String(e.text || ''),
+          deviceId: p.deviceId,
+          name: String(p.name || '').trim(),
+          group: String(p.group || '').trim()
+        });
+      });
+    });
+    events.sort((a, b) => b.t - a.t);
+    return {
+      devices: list,
+      groups,
+      events: events.slice(0, 200),
+      stats: {
+        total: list.length,
+        online: list.filter((p) => p.online).length,
+        groups: groups.length,
+        schedules: new Set(list.flatMap((p) => (Array.isArray(p.schedules) ? p.schedules : []).map(scheduleSignature))).size
+      }
+    };
+  }
+
+  // ---------------- Сеть: несколько брокеров одновременно ----------------
+  // Каждое устройство подключается ко всем брокерам из списка и публикует
+  // снимок во все. Достаточно, чтобы хотя бы один брокер был доступен.
+  function connect(opts) {
+    opts = opts || {};
+    const room = String(opts.room || '').trim();
+    const brokers = Array.isArray(opts.brokers) ? opts.brokers.filter(Boolean) : [];
+    const handlers = {
+      onPeer: opts.onPeer || function () {},
+      onConfig: opts.onConfig || function () {},
+      onPing: opts.onPing || function () {},
+      onStatus: opts.onStatus || function () {}
+    };
+    const base = 'pary/v1/' + room;
+    const topicConfig = base + '/config';
+    const topicPeers = base + '/peers/';
+    const topicPing = base + '/ping';
+    const clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'pary_client';
+    const conns = [];
+    const status = new Map();
+    let lastSnapshot = null;
+    let stopped = false;
+
+    function emitStatus() {
+      const connected = [...status.entries()].filter(([, v]) => v).map(([k]) => k);
+      handlers.onStatus({ connected: connected.length > 0, connectedBrokers: connected, total: conns.length });
+    }
+
+    if (!room || !brokers.length) {
+      handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
+      return { publishSnapshot() {}, publishConfig() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
+    }
+
+    brokers.forEach((url, idx) => {
+      const conn = new MqttConnection(url, {
+        clientId: (clientId + '_' + idx).slice(0, 23),
+        WebSocket: opts.WebSocket,
+        onStatus: (up) => {
+          status.set(url, up);
+          emitStatus();
+        },
+        onConnect: () => {
+          conn.subscribe(topicConfig);
+          conn.subscribe(topicPeers + '+');
+          conn.subscribe(topicPing);
+          if (lastSnapshot) conn.publish(topicPeers + lastSnapshot.deviceId, lastSnapshot, true);
+        },
+        onPublish: (topic, payload) => {
+          let data;
+          try { data = JSON.parse(payload); } catch (e) { return; }
+          if (!data || typeof data !== 'object') return;
+          if (topic === topicConfig) {
+            if (String(data.room || room) !== room) return;
+            handlers.onConfig(data, url);
+          } else if (topic.startsWith(topicPeers)) {
+            if (data.v !== 1 || !data.deviceId) return;
+            handlers.onPeer(data, url);
+          } else if (topic === topicPing) {
+            if (!data.nonce || data.from === clientId) return;
+            handlers.onPing(data, url);
+          }
+        }
+      });
+      conns.push(conn);
+      conn.connect();
+    });
+
+    return {
+      room,
+      base,
+      isConnected() { return [...status.values()].some(Boolean); },
+      publishSnapshot(snapshot) {
+        if (stopped || !snapshot || !snapshot.deviceId) return;
+        lastSnapshot = snapshot;
+        conns.forEach((c) => c.publish(topicPeers + snapshot.deviceId, snapshot, true));
+      },
+      publishConfig(cfg) {
+        if (stopped) return;
+        const body = Object.assign({ v: 1, room, updatedAt: Date.now() }, cfg || {});
+        conns.forEach((c) => c.publish(topicConfig, body, true));
+      },
+      ping() {
+        if (stopped) return;
+        const msg = { nonce: clientId + ':' + Date.now().toString(36), from: clientId, ts: Date.now() };
+        conns.forEach((c) => c.publish(topicPing, msg, false));
+      },
+      stop() {
+        stopped = true;
+        conns.forEach((c) => c.close());
+      }
+    };
+  }
+
+  // SHA-256 в hex (для PIN админ-панели)
+  async function sha256Hex(text) {
+    const data = utf8Bytes(text);
+    if (root.crypto && root.crypto.subtle && typeof root.crypto.subtle.digest === 'function') {
+      const hash = await root.crypto.subtle.digest('SHA-256', data);
+      return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    // запасной вариант для Node.js без WebCrypto
+    const nodeCrypto = (typeof require === 'function') ? require('crypto') : null;
+    if (nodeCrypto) return nodeCrypto.createHash('sha256').update(data).digest('hex');
+    throw new Error('crypto is not available');
+  }
+
+  const ParyNet = {
+    version: 1,
+    connect,
+    MqttConnection,
+    distanceMeters,
+    normalizeGeo,
+    geoConfigured,
+    insideGeo,
+    scheduleSignature,
+    latestPeers,
+    summarizePeers,
+    sha256Hex,
+    __test: {
+      encodeRemainingLength, decodeRemainingLength, encodeString,
+      buildConnect, buildSubscribe, buildPublish, buildPingreq, buildDisconnect, parsePublish
+    }
+  };
+
+  root.ParyNet = ParyNet;
+  if (typeof module !== 'undefined' && module.exports) module.exports = ParyNet;
+})(typeof window !== 'undefined' ? window : globalThis);

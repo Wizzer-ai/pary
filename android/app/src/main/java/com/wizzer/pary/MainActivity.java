@@ -12,7 +12,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -28,6 +30,7 @@ public class MainActivity extends Activity {
     private static final String APP_URL = "https://wizzer-ai.github.io/pary/";
     private static final int REQ_FILE = 1001;
     private static final int REQ_NOTIFICATIONS = 1002;
+    private static final int REQ_LOCATION = 1003;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
@@ -48,11 +51,15 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
-        settings.setLoadWithOverviewMode(true);
-        settings.setUseWideViewPort(true);
+        // Фиксированный масштаб 100% на весь экран: WebView не подгоняет и не зумит страницу.
+        settings.setLoadWithOverviewMode(false);
+        settings.setUseWideViewPort(false);
         settings.setTextZoom(100);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
+        if (Build.VERSION.SDK_INT >= 11) settings.setDisplayZoomControls(false);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setHorizontalScrollBarEnabled(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         if (Build.VERSION.SDK_INT >= 26) {
@@ -72,7 +79,7 @@ public class MainActivity extends Activity {
                 super.onPageFinished(view, url);
                 view.evaluateJavascript(
                         "window.__parySyncNative && window.__parySyncNative(true);" +
-                        "window.__paryUpdateNativeStatus && window.__paryUpdateNativeStatus();",
+                        "window.__paryOnNativeResume ? window.__paryOnNativeResume() : (window.__paryUpdateNativeStatus && window.__paryUpdateNativeStatus());",
                         null);
             }
 
@@ -87,6 +94,13 @@ public class MainActivity extends Activity {
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                // Разрешаем геолокацию только нашему сайту и только при выданном системном разрешении.
+                boolean ours = origin != null && origin.contains("wizzer-ai.github.io");
+                callback.invoke(origin, ours && hasLocationPermission(), true);
+            }
+
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                              FileChooserParams params) {
@@ -170,6 +184,39 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    private boolean hasLocationPermission() {
+        if (Build.VERSION.SDK_INT < 23) return true;
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean hasBackgroundLocationPermission() {
+        if (Build.VERSION.SDK_INT < 29) return hasLocationPermission();
+        return hasLocationPermission()
+                && checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void requestLocationFlow() {
+        if (Build.VERSION.SDK_INT >= 23 && !hasLocationPermission()) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+            }, REQ_LOCATION);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 29 && !hasBackgroundLocationPermission()) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Геолокация «Всегда»")
+                    .setMessage("Чтобы напоминания о парах приходили только возле университета, даже когда приложение закрыто, разрешите местоположение «Всегда»: Разрешения приложения → Местоположение → Разрешить всегда.")
+                    .setPositiveButton("Открыть настройки", (dialog, which) -> openAppSettings())
+                    .setNegativeButton("Позже", null)
+                    .show();
+            return;
+        }
+        Toast.makeText(this, "Геолокация уже разрешена", Toast.LENGTH_SHORT).show();
+        updateJsStatus();
+    }
+
     private void maybeAskExactAlarm() {
         if (Build.VERSION.SDK_INT < 31 || exactAlarmAsked) return;
         AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
@@ -231,7 +278,7 @@ public class MainActivity extends Activity {
         webView.postDelayed(() -> {
             if (webView != null) {
                 webView.evaluateJavascript(
-                        "window.__paryUpdateNativeStatus && window.__paryUpdateNativeStatus();", null);
+                        "window.__paryOnNativeResume ? window.__paryOnNativeResume() : (window.__paryUpdateNativeStatus && window.__paryUpdateNativeStatus());", null);
             }
         }, 400);
     }
@@ -242,6 +289,9 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_NOTIFICATIONS) {
             ReminderScheduler.rescheduleSaved(this);
             maybeAskExactAlarm();
+            updateJsStatus();
+        } else if (requestCode == REQ_LOCATION) {
+            if (hasLocationPermission()) requestLocationFlow();
             updateJsStatus();
         }
     }
@@ -307,7 +357,14 @@ public class MainActivity extends Activity {
                 AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 exact = am != null && am.canScheduleExactAlarms();
             }
-            return "{\"notifications\":" + notifications + ",\"exact\":" + exact + "}";
+            return "{\"notifications\":" + notifications + ",\"exact\":" + exact
+                    + ",\"location\":" + hasLocationPermission()
+                    + ",\"locationBackground\":" + hasBackgroundLocationPermission() + "}";
+        }
+
+        @JavascriptInterface
+        public void requestLocationPermission() {
+            runOnUiThread(MainActivity.this::requestLocationFlow);
         }
 
         @JavascriptInterface
@@ -332,7 +389,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "1.0";
+            return "1.1";
         }
     }
 }

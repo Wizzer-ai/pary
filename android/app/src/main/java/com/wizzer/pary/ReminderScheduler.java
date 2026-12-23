@@ -55,7 +55,12 @@ public final class ReminderScheduler {
                 String title = r.optString("title", "Напоминание");
                 String body = r.optString("body", "");
                 if (id.isEmpty() || at <= now + 5000) continue;
-                scheduleOne(ctx, am, id, at, title, body);
+                JSONObject geo = r.optJSONObject("geo");
+                boolean hasGeo = geo != null && geo.has("lat") && geo.has("lon") && geo.optDouble("radius", 0) > 0;
+                double lat = hasGeo ? geo.optDouble("lat", 0) : 0;
+                double lon = hasGeo ? geo.optDouble("lon", 0) : 0;
+                double radius = hasGeo ? geo.optDouble("radius", 0) : 0;
+                scheduleOne(ctx, am, id, at, title, body, hasGeo, lat, lon, radius);
                 count++;
             }
         } catch (Exception ignored) {}
@@ -70,13 +75,20 @@ public final class ReminderScheduler {
     }
 
     private static void scheduleOne(Context ctx, AlarmManager am, String id, long at,
-                                    String title, String body) {
+                                    String title, String body,
+                                    boolean hasGeo, double lat, double lon, double radius) {
         Intent intent = new Intent(ctx, AlarmReceiver.class);
         intent.setAction(ACTION_REMINDER);
         intent.putExtra("id", id);
         intent.putExtra("title", title);
         intent.putExtra("body", body);
         intent.putExtra("at", at);
+        if (hasGeo) {
+            intent.putExtra("hasGeo", true);
+            intent.putExtra("geoLat", lat);
+            intent.putExtra("geoLon", lon);
+            intent.putExtra("geoRadius", radius);
+        }
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         PendingIntent pi = PendingIntent.getBroadcast(ctx, id.hashCode(), intent, flags);
@@ -118,6 +130,6 @@ public final class ReminderScheduler {
         if (am == null) return;
         int sec = Math.max(5, Math.min(3600, seconds));
         long at = System.currentTimeMillis() + sec * 1000L;
-        scheduleOne(ctx, am, "test:" + at, at, "Пары", "Фоновые уведомления работают ✅");
+        scheduleOne(ctx, am, "test:" + at, at, "Пары", "Фоновые уведомления работают ✅", false, 0, 0, 0);
     }
 }

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Пары — админ-панель</title>
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body class="admin-body">
+  <!-- Вход по PIN -->
+  <div class="admin-login" id="adminLogin">
+    <div class="admin-login-card">
+      <div class="admin-logo">🛠️</div>
+      <h1>Админ-панель «Пары»</h1>
+      <p class="muted small">Видно, кто пользуется приложением, у какой группы какое расписание и что делают студенты. Отдельного сервера нет — устройства сами присылают данные в общую сеть.</p>
+      <label class="field">
+        <span>PIN администратора</span>
+        <input type="password" id="adminPinInput" inputmode="numeric" autocomplete="off" placeholder="••••••">
+      </label>
+      <p class="form-error" id="adminLoginError" hidden></p>
+      <button type="button" class="btn btn-primary btn-block" id="adminLoginBtn">Войти</button>
+    </div>
+  </div>
+
+  <!-- Панель -->
+  <div class="admin-app" id="adminApp" hidden>
+    <header class="admin-topbar">
+      <div>
+        <div class="eyebrow">Пары · общая сеть</div>
+        <h1>Админ-панель</h1>
+      </div>
+      <div class="admin-top-actions">
+        <span class="admin-conn" id="connBadge">Подключение…</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="refreshBtn" title="Попросить устройства прислать свежие данные">🔄 Обновить</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn" title="Выйти">Выйти</button>
+      </div>
+    </header>
+
+    <nav class="admin-tabs" aria-label="Разделы админ-панели">
+      <button type="button" class="admin-tab is-active" data-atab="overview">Обзор</button>
+      <button type="button" class="admin-tab" data-atab="users">Пользователи</button>
+      <button type="button" class="admin-tab" data-atab="groups">Группы</button>
+      <button type="button" class="admin-tab" data-atab="activity">Действия</button>
+      <button type="button" class="admin-tab" data-atab="geo">Геозона</button>
+    </nav>
+
+    <main class="admin-main">
+      <!-- Обзор -->
+      <section class="admin-panel" data-apanel="overview">
+        <div class="admin-stats">
+          <div class="admin-stat"><span class="admin-stat-num" id="statTotal">0</span><span class="muted small">устройств в сети</span></div>
+          <div class="admin-stat"><span class="admin-stat-num" id="statOnline">0</span><span class="muted small">онлайн сейчас</span></div>
+          <div class="admin-stat"><span class="admin-stat-num" id="statGroups">0</span><span class="muted small">групп</span></div>
+          <div class="admin-stat"><span class="admin-stat-num" id="statSchedules">0</span><span class="muted small">вариантов расписания</span></div>
+        </div>
+        <div class="admin-grid-2">
+          <section class="admin-card">
+            <h2>Группы и расписания</h2>
+            <div id="overviewGroups" class="admin-list"></div>
+          </section>
+          <section class="admin-card">
+            <h2>Последние действия</h2>
+            <div id="overviewEvents" class="admin-list"></div>
+          </section>
+        </div>
+      </section>
+
+      <!-- Пользователи -->
+      <section class="admin-panel" data-apanel="users" hidden>
+        <div class="search-wrap">
+          <span aria-hidden="true">🔎</span>
+          <input type="search" id="userSearch" placeholder="Поиск по имени, группе или устройству" autocomplete="off">
+        </div>
+        <div id="usersList" class="admin-list"></div>
+      </section>
+
+      <!-- Группы -->
+      <section class="admin-panel" data-apanel="groups" hidden>
+        <p class="muted small">Одинаковые расписания внутри группы объединяются; если у студентов разные варианты — видно, у кого какой.</p>
+        <div id="groupsList" class="admin-list"></div>
+      </section>
+
+      <!-- Действия -->
+      <section class="admin-panel" data-apanel="activity" hidden>
+        <div id="activityList" class="admin-list"></div>
+      </section>
+
+      <!-- Геозона -->
+      <section class="admin-panel" data-apanel="geo" hidden>
+        <section class="admin-card">
+          <h2>Напоминания возле университета</h2>
+          <p class="muted small">Укажите координаты университета и радиус. После сохранения настройка уйдёт на все устройства: напоминания о парах будут приходить только тем, кто находится внутри радиуса. Приложению нужно разрешение на геолокацию («Всегда» — для работы при закрытом приложении).</p>
+          <label class="check-row">
+            <input type="checkbox" id="geoEnabled" checked>
+            <span><strong>Включить геозону для напоминаний о парах</strong></span>
+          </label>
+          <div class="admin-geo-grid">
+            <label class="field">
+              <span>Широта (lat)</span>
+              <input type="text" id="geoLat" inputmode="decimal" placeholder="Например, 41.311081" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Долгота (lon)</span>
+              <input type="text" id="geoLon" inputmode="decimal" placeholder="Например, 69.240562" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Радиус, метров</span>
+              <input type="number" id="geoRadius" min="50" max="5000" step="10" value="300" inputmode="numeric">
+            </label>
+          </div>
+          <div class="admin-geo-actions">
+            <button type="button" class="btn btn-outline" id="geoLocateBtn">📍 Взять моё местоположение</button>
+            <button type="button" class="btn btn-primary" id="geoSaveBtn">💾 Сохранить и разослать</button>
+          </div>
+          <p class="muted small" id="geoStatus"></p>
+          <p class="muted small"><a id="geoMapLink" href="#" target="_blank" rel="noopener" hidden>Открыть точку на карте</a></p>
+        </section>
+        <section class="admin-card">
+          <h2>Где сейчас устройства</h2>
+          <div id="geoDevices" class="admin-list"></div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <script src="admin-config.js" defer></script>
+  <script src="net.js" defer></script>
+  <script src="admin.js" defer></script>
+</body>
+</html>
