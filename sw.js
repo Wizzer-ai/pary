@@ -1,5 +1,5 @@
 /* Офлайн-кэш для PWA «Пары» */
-const CACHE_NAME = 'pary-shell-v11';
+const CACHE_NAME = 'pary-shell-v12';
 const ASSETS = [
   './',
   './index.html',
@@ -44,9 +44,13 @@ self.addEventListener('fetch', (event) => {
     fetch(req)
       .then((resp) => {
         if (resp && resp.ok) {
-          const copy = resp.clone();
-          const key = isNavigate ? './index.html' : req;
-          caches.open(CACHE_NAME).then((cache) => cache.put(key, copy)).catch(() => {});
+          const isAppPage = isNavigate && (url.pathname.endsWith('/') || url.pathname.endsWith('/index.html'));
+          // admin.html не должен перезаписывать кэш главной страницы приложения.
+          const key = isNavigate ? (isAppPage ? './index.html' : null) : req;
+          if (key) {
+            const copy = resp.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(key, copy)).catch(() => {});
+          }
         }
         return resp;
       })
