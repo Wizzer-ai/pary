@@ -119,6 +119,11 @@ button { -webkit-tap-highlight-color: transparent; }
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
 }
+.topbar-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
 .topbar-title .eyebrow {
   font-size: 12px;
   text-transform: uppercase;
@@ -165,6 +170,25 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 @media (prefers-color-scheme: dark) {
   .parity-btn.is-active { color: #101223; }
+}
+
+@media (max-width: 520px) {
+  .topbar {
+    gap: 6px;
+    padding-left: 14px;
+    padding-right: 18px;
+  }
+  .topbar-title .eyebrow { max-width: 100%; }
+  .top-actions { gap: 6px; }
+  .parity-btn {
+    padding: 6px 7px;
+    font-size: 12px;
+  }
+  .top-actions .icon-btn {
+    width: 36px;
+    height: 36px;
+    font-size: 15px;
+  }
 }
 
 /* ================= Кнопки ================= */
