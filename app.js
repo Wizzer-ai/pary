@@ -595,12 +595,15 @@
       geo.inside = dist !== null && dist <= geoConfig.radius;
     }
     const s = activeSchedule();
+    const appVer = nativeAppVersion();
     return {
       v: 1,
       deviceId: getDeviceId(),
       name: String(state.profile && state.profile.name || '').slice(0, 60),
       group: String(state.profile && state.profile.group || '').slice(0, 60),
       platform: window.ParyNative ? 'android' : 'web',
+      appVersion: appVer && appVer.name ? String(appVer.name).slice(0, 32) : '',
+      appVersionCode: appVer && appVer.code !== null ? Number(appVer.code) || 0 : 0,
       updatedAt: now,
       activeTab: currentTab,
       activeScheduleId: state.activeScheduleId,
@@ -659,6 +662,7 @@
       onConfig: (cfg) => applyGeoConfigFromNet(cfg),
       onAiKey: (msg) => { applySharedAiKeyFromNet(msg); },
       onNews: (msg) => { applyNewsFromNet(msg); },
+      onUpdate: (msg) => { applyAppUpdateFromNet(msg); },
       onPing: () => { publishNetSnapshot(); },
       onStatus: (st) => {
         netConnected = !!(st && st.connected);
@@ -3330,7 +3334,10 @@
   let appUpdateInfo = null;
   let appUpdateCheckedAt = 0;
   let appUpdateLoading = false;
+  let appUpdateAdminRequest = false;
   const UPDATE_SKIP_KEY = 'pary.update.skip.v1';
+  const UPDATE_REQUEST_SEEN_KEY = 'pary.update.seen.v1';
+  const UPDATE_REQUEST_FRESH_MS = 30 * 60 * 1000;
 
   function nativeAppVersion() {
     if (!window.ParyNative) return null;
@@ -3369,13 +3376,17 @@
     const nv = nativeAppVersion();
     const curName = nv && nv.code !== null && nv.name ? nv.name : '';
     const newName = appUpdateInfo && appUpdateInfo.versionName ? String(appUpdateInfo.versionName) : '';
+    const adminAsked = !!appUpdateAdminRequest && avail;
     const banner = $('updateBanner');
     if (banner) {
       const skipped = appUpdateInfo && updateSkippedVersion() === Number(appUpdateInfo.versionCode);
       banner.hidden = !avail || !!skipped;
+      banner.classList.toggle('is-admin', adminAsked && !skipped);
       const text = $('updateBannerText');
       if (text) {
-        const parts = ['Доступно обновление приложения' + (newName ? ' ' + newName : '') + '.'];
+        const parts = [adminAsked
+          ? 'Администратор просит обновить приложение' + (newName ? ' ' + newName : '') + '.'
+          : 'Доступно обновление приложения' + (newName ? ' ' + newName : '') + '.'];
         if (curName) parts.push('У вас ' + curName + '.');
         parts.push('Нажмите «Обновить» — данные и расписание сохранятся.');
         text.textContent = parts.join(' ');
@@ -3387,6 +3398,7 @@
       const info = $('nativeUpdateText');
       if (info && avail) {
         const parts = [];
+        if (adminAsked) parts.push('Администратор просит обновить приложение.');
         if (curName) parts.push('Установлена версия ' + curName + '.');
         if (newName) parts.push('Доступна версия ' + newName + '.');
         parts.push('Новый APK установится поверх старой версии, данные сохранятся.');
@@ -3411,7 +3423,112 @@
   function skipAppUpdate() {
     if (!appUpdateInfo) return;
     try { localStorage.setItem(UPDATE_SKIP_KEY, String(Number(appUpdateInfo.versionCode) || 0)); } catch (e) {}
+    appUpdateAdminRequest = false;
     renderAppUpdate();
+  }
+
+  // Команда администратора «Обновить у всех» из топика /update.
+  function normalizeIncomingAppUpdate(msg) {
+    if (!msg || typeof msg !== 'object') return null;
+    if (window.ParyNet && typeof window.ParyNet.normalizeAppUpdate === 'function') {
+      try { return window.ParyNet.normalizeAppUpdate(msg); } catch (e) {}
+    }
+    const versionCode = Math.max(0, Math.round(Number(msg.versionCode) || 0));
+    const issuedAt = Math.max(0, Math.round(Number(msg.issuedAt) || 0));
+    const urlRaw = String(msg.url == null ? '' : msg.url).trim().slice(0, 300);
+    const url = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//.test(urlRaw) ? urlRaw : '';
+    const idRaw = String(msg.id == null ? '' : msg.id).trim().slice(0, 48);
+    return {
+      id: idRaw || ('u' + issuedAt.toString(36) + '_' + versionCode.toString(36)),
+      versionCode,
+      versionName: String(msg.versionName == null ? '' : msg.versionName).trim().slice(0, 32),
+      url,
+      publishedAt: String(msg.publishedAt == null ? '' : msg.publishedAt).trim().slice(0, 40),
+      issuedAt
+    };
+  }
+  function loadUpdateSeen() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(UPDATE_REQUEST_SEEN_KEY) || '[]');
+      return Array.isArray(raw) ? raw.map(String).slice(-20) : [];
+    } catch (e) { return []; }
+  }
+  function markUpdateSeen(id) {
+    const ids = loadUpdateSeen().filter((x) => x !== id);
+    ids.push(id);
+    try { localStorage.setItem(UPDATE_REQUEST_SEEN_KEY, JSON.stringify(ids.slice(-20))); } catch (e) {}
+  }
+  function applyAppUpdateFromNet(msg) {
+    const req = normalizeIncomingAppUpdate(msg);
+    if (!req || !req.id) return false;
+    const now = Date.now();
+    // Версию из команды сразу запоминаем — баннер появится даже если version.json не загрузился.
+    if (req.versionCode > 0 && (!appUpdateInfo || req.versionCode >= Number(appUpdateInfo.versionCode || 0))) {
+      appUpdateInfo = {
+        versionCode: req.versionCode,
+        versionName: req.versionName || (appUpdateInfo && appUpdateInfo.versionName) || '',
+        url: req.url || (appUpdateInfo && appUpdateInfo.url) || '',
+        publishedAt: req.publishedAt || (appUpdateInfo && appUpdateInfo.publishedAt) || ''
+      };
+      appUpdateCheckedAt = 0;
+    }
+    renderAppUpdate();
+    if (loadUpdateSeen().includes(req.id)) return false;
+    markUpdateSeen(req.id);
+    // Старая retained-команда: не дёргаем пользователя, просто сверяем версию.
+    if (req.issuedAt && now - req.issuedAt > UPDATE_REQUEST_FRESH_MS) {
+      loadAppUpdateInfo(true);
+      renderAppUpdate();
+      return false;
+    }
+    if (req.versionCode > 0 && updateSkippedVersion() === req.versionCode) {
+      try { localStorage.removeItem(UPDATE_SKIP_KEY); } catch (e) {}
+    }
+    appUpdateAdminRequest = true;
+    const label = req.versionName || (req.versionCode ? '1.0.' + req.versionCode : '');
+    if (window.ParyNative) {
+      const notify = () => {
+        renderAppUpdate();
+        if (!appUpdateAvailable()) {
+          // Устройство уже на последней версии — просьба администратора не нужна.
+          appUpdateAdminRequest = false;
+          renderAppUpdate();
+          return;
+        }
+        // Просьба администратора важнее прежнего «Позже» — баннер показываем снова.
+        if (appUpdateInfo && updateSkippedVersion() === Number(appUpdateInfo.versionCode)) {
+          try { localStorage.removeItem(UPDATE_SKIP_KEY); } catch (e) {}
+          renderAppUpdate();
+        }
+        logEvent('app_update', 'Администратор просит обновить приложение' + (label ? ' до ' + label : ''));
+        showToast('Администратор просит обновить приложение' + (label ? ' до ' + label : ''));
+        if (typeof window.ParyNative.showNotification === 'function') {
+          try {
+            window.ParyNative.showNotification('pary-update',
+              'Администратор просит обновить приложение',
+              'Откройте «Пары» и нажмите «Обновить»' + (label ? ' до версии ' + label : '') + '. Данные сохранятся.');
+          } catch (e) {}
+        }
+      };
+      if (appUpdateInfo) {
+        notify();
+        loadAppUpdateInfo(true);
+      } else {
+        // В команде не было версии — сначала узнаём её с сайта, потом решаем, нужен ли баннер.
+        loadAppUpdateInfo(true).then(notify);
+      }
+    } else {
+      // Браузер/PWA: сайт обновляется сам — перезагружаем страницу один раз на команду.
+      logEvent('app_update', 'Администратор обновил приложение — загружаем свежую версию сайта');
+      showToast('Администратор обновил приложение — обновляем страницу…');
+      if (typeof window.location.reload === 'function') {
+        window.setTimeout(() => {
+          try { if (typeof window.location.reload === 'function') window.location.reload(); } catch (e) {}
+        }, 1200);
+      }
+    }
+    renderAppUpdate();
+    return true;
   }
 
   function loadAppUpdateInfo(force) {
@@ -3504,6 +3621,7 @@
   window.__paryRefreshGeoPosition = refreshGeoPosition;
   window.__paryApplySharedAiKey = applySharedAiKeyFromNet;
   window.__paryApplyNews = applyNewsFromNet;
+  window.__paryApplyAppUpdate = applyAppUpdateFromNet;
   window.__paryLoadNews = loadNewsStore;
   window.__paryHandleGeoArrival = handleGeoArrival;
   window.__paryArrivalState = loadArrivalState;

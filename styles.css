@@ -1090,6 +1090,10 @@ dialog.sheet-wide { width: min(96vw, 640px); }
   border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
   color: var(--text);
 }
+.update-banner.is-admin {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 20%, transparent);
+}
 .update-banner-text { font-size: 13.5px; line-height: 1.4; }
 .update-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .update-banner-actions .btn { flex: 1 1 auto; }

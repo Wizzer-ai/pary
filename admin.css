@@ -205,6 +205,24 @@ html, body.admin-body {
 .admin-news-text { margin: 0; font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
 .admin-news-actions { display: flex; justify-content: flex-end; }
 
+.admin-update-card {
+  border-color: color-mix(in srgb, var(--primary) 38%, var(--border));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary) 7%, var(--surface)) 0%, var(--surface) 100%);
+}
+.admin-update-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.admin-update-device {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12.5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-update-device:last-child { border-bottom: 0; padding-bottom: 0; }
+
 .admin-note {
   background: var(--info-weak);
   color: var(--info);

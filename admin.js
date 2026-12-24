@@ -73,7 +73,13 @@
   const openDetails = new Set();
   let geo = { enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 };
   const ADMIN_NEWS_KEY = 'pary.admin.news.v1';
+  const ADMIN_UPDATE_KEY = 'pary.admin.update.v1';
+  const DEFAULT_APK_URL = 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk';
   let news = [];
+  let updateInfo = null;
+  let updateInfoCheckedAt = 0;
+  let updateInfoLoading = false;
+  let lastUpdateRequest = null;
 
   function loadGeo() {
     const lib = netLib();
@@ -117,6 +123,203 @@
     const devices = summary && Array.isArray(summary.devices) ? summary.devices : [];
     if (!target || target === 'all') return devices.length;
     return devices.filter((p) => String(p.group || '').trim() === target).length;
+  }
+
+  // ---------------- Обновление приложения у всех ----------------
+  // Кнопка в админ-панели отправляет retained-команду в топик /update.
+  // Устройства в сети сразу проверяют версию и показывают баннер «Обновить»
+  // (Android) или перезагружают сайт (браузер). APK при этом скачивается и
+  // ставится системным установщиком с подтверждением пользователя.
+  function normalizeLatestUpdate(data) {
+    if (!data || typeof data !== 'object') return null;
+    const versionCode = Math.min(999999999, Math.max(0, Math.round(Number(data.versionCode) || 0)));
+    if (!versionCode) return null;
+    const urlRaw = String(data.url == null ? '' : data.url).trim();
+    const url = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//.test(urlRaw) ? urlRaw : DEFAULT_APK_URL;
+    return {
+      versionCode,
+      versionName: String(data.versionName == null ? '' : data.versionName).trim().slice(0, 32),
+      url,
+      publishedAt: String(data.publishedAt == null ? '' : data.publishedAt).trim().slice(0, 40)
+    };
+  }
+  function versionLabel(info) {
+    if (!info || !info.versionCode) return '';
+    return info.versionName || ('1.0.' + info.versionCode);
+  }
+  function loadLatestUpdateInfo(force) {
+    const now = Date.now();
+    if (!force && updateInfoCheckedAt && now - updateInfoCheckedAt < 60 * 1000) {
+      renderUpdateCard();
+      return Promise.resolve(updateInfo);
+    }
+    if (updateInfoLoading) return Promise.resolve(updateInfo);
+    if (typeof fetch !== 'function') { renderUpdateCard(); return Promise.resolve(updateInfo); }
+    updateInfoLoading = true;
+    updateInfoCheckedAt = now;
+    return fetch('apk/version.json?ts=' + now, { cache: 'no-store' })
+      .then((r) => (r && r.ok ? r.json() : null))
+      .then((data) => {
+        const info = normalizeLatestUpdate(data);
+        if (info) updateInfo = info;
+        updateInfoLoading = false;
+        renderUpdateCard();
+        return updateInfo;
+      })
+      .catch(() => {
+        updateInfoLoading = false;
+        renderUpdateCard();
+        return updateInfo;
+      });
+  }
+  function loadLastUpdateRequest() {
+    try {
+      const o = JSON.parse(localStorage.getItem(ADMIN_UPDATE_KEY) || 'null');
+      lastUpdateRequest = o && typeof o === 'object' && o.id ? {
+        id: String(o.id),
+        issuedAt: Number(o.issuedAt) || 0,
+        versionCode: Number(o.versionCode) || 0,
+        versionName: String(o.versionName || '')
+      } : null;
+    } catch (e) { lastUpdateRequest = null; }
+  }
+  function appVersionText(p) {
+    if (!p || p.platform !== 'android') return 'сайт (обновляется сам)';
+    const code = Number(p.appVersionCode) || 0;
+    const name = String(p.appVersion || '').trim();
+    if (!code) return name ? name + ' · старый APK' : 'не сообщает версию';
+    return name || ('сборка ' + code);
+  }
+  function updateStats(summary) {
+    const devices = summary && Array.isArray(summary.devices) ? summary.devices : [];
+    const android = devices.filter((p) => p && p.platform === 'android');
+    const latestCode = updateInfo && updateInfo.versionCode ? Number(updateInfo.versionCode) : 0;
+    let latest = 0, outdated = 0, unknown = 0;
+    android.forEach((p) => {
+      const code = Number(p.appVersionCode) || 0;
+      if (!code) unknown++;
+      else if (latestCode && code >= latestCode) latest++;
+      else if (latestCode) outdated++;
+      else unknown++;
+    });
+    return {
+      total: devices.length,
+      android: android.length,
+      web: devices.length - android.length,
+      latest,
+      outdated,
+      unknown,
+      needsUpdate: latestCode ? outdated + unknown : 0
+    };
+  }
+  function renderUpdateCard() {
+    const summary = lastSummary;
+    const stats = updateStats(summary);
+    const label = versionLabel(updateInfo);
+    const latestCode = updateInfo && updateInfo.versionCode ? Number(updateInfo.versionCode) : 0;
+    const badge = $('updateLatestBadge');
+    if (badge) {
+      badge.textContent = label ? 'На сайте: ' + label : (updateInfoLoading ? 'Проверяем версию…' : 'Версия сайта неизвестна');
+      badge.className = 'admin-badge ' + (label ? 'green' : (updateInfoLoading ? '' : 'warn'));
+    }
+    const infoEl = $('updateVersionInfo');
+    if (infoEl) {
+      if (!summary || !stats.total) {
+        infoEl.textContent = label
+          ? 'Последняя версия на сайте: ' + label + ' (сборка ' + latestCode + '). Устройств в сети пока нет — команда дойдёт до них при следующем подключении.'
+          : 'Не удалось узнать версию на сайте — команда всё равно попросит устройства проверить обновление.';
+      } else {
+        const parts = [label
+          ? 'Последняя версия на сайте: ' + label + ' (сборка ' + latestCode + ').'
+          : 'Версия на сайте не загружена — устройства проверят её сами.'];
+        parts.push('Android-устройств: ' + stats.android + ', на последней: ' + stats.latest + ', нужно обновить: ' + stats.needsUpdate
+          + (stats.unknown ? ' (в т.ч. не сообщают версию: ' + stats.unknown + ')' : '') + '.');
+        if (stats.web) parts.push('Браузерных устройств: ' + stats.web + ' — сайт у них обновляется сам.');
+        infoEl.textContent = parts.join(' ');
+      }
+    }
+    const lastEl = $('updateLastRequest');
+    if (lastEl) {
+      if (lastUpdateRequest) {
+        const lrLabel = lastUpdateRequest.versionName || (lastUpdateRequest.versionCode ? '1.0.' + lastUpdateRequest.versionCode : '');
+        lastEl.hidden = false;
+        lastEl.textContent = 'Последняя команда: ' + fmtDateTime(lastUpdateRequest.issuedAt)
+          + (lrLabel ? ' → версия ' + lrLabel : ' → проверить обновление') + '.';
+      } else {
+        lastEl.hidden = true;
+        lastEl.textContent = '';
+      }
+    }
+    const list = $('updateDevicesList');
+    const sum = $('updateDevicesSummary');
+    const android = summary && Array.isArray(summary.devices)
+      ? summary.devices.filter((p) => p && p.platform === 'android')
+      : [];
+    if (sum) sum.textContent = android.length ? '· ' + android.length + ' ' + plural(android.length, ['устройство', 'устройства', 'устройств']) : '· нет';
+    if (!list) return;
+    if (!android.length) {
+      list.innerHTML = '<p class="admin-empty">Android-устройств пока нет. Когда студенты откроют приложение, здесь появится версия у каждого.</p>';
+      return;
+    }
+    list.innerHTML = android.map((p) => {
+      const code = Number(p.appVersionCode) || 0;
+      let versionBadge;
+      if (!latestCode) versionBadge = '<span class="admin-badge">' + esc(appVersionText(p)) + '</span>';
+      else if (code && code >= latestCode) versionBadge = '<span class="admin-badge green">' + esc(appVersionText(p)) + ' · последняя</span>';
+      else versionBadge = '<span class="admin-badge warn">' + esc(appVersionText(p)) + ' · нужно обновить</span>';
+      const seen = p.online
+        ? '<span class="admin-badge green">онлайн</span>'
+        : '<span class="admin-badge">' + esc(fmtAgo(p.updatedAt, Date.now())) + '</span>';
+      return '<div class="admin-update-device"><strong>' + esc(deviceLabel(p)) + '</strong> ' + versionBadge + ' ' + seen + '</div>';
+    }).join('');
+  }
+  async function sendUpdateAll() {
+    const status = $('updateAllStatus');
+    if (!config().room || !mesh) {
+      if (status) status.textContent = 'Сеть не настроена — отправить команду некуда (нет room в admin-config.js).';
+      return null;
+    }
+    if (status) status.textContent = 'Проверяем версию на сайте и отправляем команду…';
+    let info = updateInfo;
+    try {
+      const fresh = await loadLatestUpdateInfo(true);
+      if (fresh && fresh.versionCode) info = fresh;
+    } catch (e) {}
+    const issuedAt = Date.now();
+    const cmd = {
+      id: 'up' + issuedAt.toString(36) + Math.random().toString(36).slice(2, 6),
+      versionCode: info && info.versionCode ? Number(info.versionCode) : 0,
+      versionName: info && info.versionName ? String(info.versionName) : '',
+      url: info && info.url ? String(info.url) : DEFAULT_APK_URL,
+      publishedAt: info && info.publishedAt ? String(info.publishedAt) : '',
+      issuedAt
+    };
+    let sent = false;
+    if (typeof mesh.publishUpdate === 'function') {
+      try { mesh.publishUpdate(cmd); sent = true; } catch (e) {}
+    }
+    if (!sent) {
+      if (status) status.textContent = 'Не удалось отправить команду: обновите страницу админ-панели (нужна свежая версия admin.js).';
+      return null;
+    }
+    lastUpdateRequest = cmd;
+    try { localStorage.setItem(ADMIN_UPDATE_KEY, JSON.stringify(cmd)); } catch (e) {}
+    const stats = updateStats(lastSummary);
+    const label = versionLabel(info);
+    if (status) {
+      const base = 'Команда «Обновить у всех» отправлена' + (label ? ' (версия ' + label + ')' : '') + '.';
+      if (!connected) {
+        status.textContent = base + ' Связи с сетью сейчас нет — устройства получат её, как только появится соединение.';
+      } else if (stats.needsUpdate) {
+        status.textContent = base + ' Обновить нужно: ' + stats.needsUpdate + ' '
+          + plural(stats.needsUpdate, ['Android-устройство', 'Android-устройства', 'Android-устройств'])
+          + (stats.android ? ' из ' + stats.android : '') + ' — у них появится баннер «Обновить».';
+      } else {
+        status.textContent = base + ' Устройства сразу проверят версию и покажут баннер «Обновить», если она новее установленной.';
+      }
+    }
+    renderUpdateCard();
+    return cmd;
   }
 
   // ---------------- Вход по PIN ----------------
@@ -296,6 +499,7 @@
       </div>
       <div class="admin-meta">
         <span>Устройство: <b>${esc(platformLabel(p.platform))}</b></span>
+        <span>Версия: <b>${esc(appVersionText(p))}</b></span>
         <span>Активность: <b>${esc(fmtAgo(p.updatedAt, now))}</b></span>
         <span>Раздел: <b>${esc(TAB_NAMES[p.activeTab] || p.activeTab || '—')}</b></span>
         <span>Пар: <b>${classesCount}</b> в ${schedules.length} ${plural(schedules.length, ['расписании', 'расписаниях', 'расписаниях'])}</span>
@@ -537,6 +741,8 @@
     renderGeoDevices(summary);
     populateNewsTargets(summary);
     renderNewsAdmin();
+    renderUpdateCard();
+    loadLatestUpdateInfo(false);
   }
 
   // ---------------- Геозона ----------------
@@ -614,6 +820,22 @@
     document.querySelectorAll('.admin-tab').forEach((b) => b.addEventListener('click', () => switchPanel(b.dataset.atab)));
     const refresh = $('refreshBtn');
     if (refresh) refresh.addEventListener('click', () => { if (mesh) { try { mesh.ping(); } catch (e) {} } renderAll(); });
+    const updateAllBtn = $('updateAllBtn');
+    if (updateAllBtn) updateAllBtn.addEventListener('click', () => { sendUpdateAll(); });
+    const updateCheckBtn = $('updateCheckBtn');
+    if (updateCheckBtn) updateCheckBtn.addEventListener('click', () => {
+      const status = $('updateAllStatus');
+      if (status) status.textContent = 'Проверяем версию на сайте…';
+      if (mesh) { try { mesh.ping(); } catch (e) {} }
+      loadLatestUpdateInfo(true).then((info) => {
+        if (!status) return;
+        if (info && info.versionCode) {
+          status.textContent = 'Последняя версия на сайте: ' + versionLabel(info) + ' (сборка ' + info.versionCode + '). Данные устройств обновлены.';
+        } else {
+          status.textContent = 'Не удалось загрузить apk/version.json с сайта. Проверьте интернет и попробуйте ещё раз.';
+        }
+      });
+    });
     const logoutBtn = $('logoutBtn');
     if (logoutBtn) logoutBtn.addEventListener('click', logout);
     const search = $('userSearch');
@@ -644,6 +866,7 @@
   function init() {
     loadGeo();
     loadAdminNews();
+    loadLastUpdateRequest();
     bind();
     updateGeoForm();
     let unlocked = false;
@@ -655,8 +878,11 @@
   window.ParyAdmin = {
     verifyPin, fmtAgo, fmtDistance, deviceLabel, fmtDateTime, plural,
     sendNews, deleteNewsById, newsRecipientsCount,
+    sendUpdateAll, loadLatestUpdateInfo, updateStats, appVersionText, normalizeLatestUpdate,
     get summary() { return lastSummary; },
-    get news() { return news.slice(); }
+    get news() { return news.slice(); },
+    get updateInfo() { return updateInfo; },
+    get lastUpdateRequest() { return lastUpdateRequest; }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

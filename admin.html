@@ -35,7 +35,7 @@
       </div>
       <div class="admin-top-actions">
         <span class="admin-conn" id="connBadge">Подключение…</span>
-        <button type="button" class="btn btn-ghost btn-sm" id="refreshBtn" title="Попросить устройства прислать свежие данные">🔄 Обновить</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="refreshBtn" title="Попросить устройства прислать свежие данные">🔄 Данные</button>
         <button type="button" class="btn btn-ghost btn-sm" id="logoutBtn" title="Выйти">Выйти</button>
       </div>
     </header>
@@ -52,6 +52,24 @@
     <main class="admin-main">
       <!-- Обзор -->
       <section class="admin-panel" data-apanel="overview">
+        <section class="admin-card admin-update-card" id="updateCard">
+          <div class="admin-update-head">
+            <h2>Обновить приложение у всех</h2>
+            <span class="admin-badge" id="updateLatestBadge">Проверяем версию…</span>
+          </div>
+          <p class="muted small">Отправляет всем устройствам команду проверить обновление: если на сайте вышла новая версия APK, Android-приложения сразу покажут баннер «Обновить», а сайт в браузерах обновится сам. Установку APK пользователь подтверждает в системном окне — Android не позволяет ставить приложения молча. Устройства не в сети получат команду при следующем подключении.</p>
+          <div class="admin-geo-actions">
+            <button type="button" class="btn btn-primary" id="updateAllBtn">⬆️ Обновить у всех</button>
+            <button type="button" class="btn btn-outline" id="updateCheckBtn">🔄 Проверить версию на сайте</button>
+          </div>
+          <p class="muted small" id="updateVersionInfo">Загружаем последнюю версию с сайта…</p>
+          <p class="muted small" id="updateAllStatus"></p>
+          <p class="muted small" id="updateLastRequest" hidden></p>
+          <details class="admin-schedule" id="updateDevicesDetails">
+            <summary>Версии Android-приложений <span id="updateDevicesSummary"></span></summary>
+            <div id="updateDevicesList" class="admin-list" style="margin-top:8px"></div>
+          </details>
+        </section>
         <div class="admin-stats">
           <div class="admin-stat"><span class="admin-stat-num" id="statTotal">0</span><span class="muted small">устройств в сети</span></div>
           <div class="admin-stat"><span class="admin-stat-num" id="statOnline">0</span><span class="muted small">онлайн сейчас</span></div>

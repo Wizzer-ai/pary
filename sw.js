@@ -1,5 +1,5 @@
 /* Офлайн-кэш для PWA «Пары» */
-const CACHE_NAME = 'pary-shell-v17';
+const CACHE_NAME = 'pary-shell-v18';
 const ASSETS = [
   './',
   './index.html',

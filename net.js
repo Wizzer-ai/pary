@@ -333,6 +333,30 @@
       .slice(0, NEWS_MAX_ITEMS);
   }
 
+  // ---------------- Обновление приложений у всех ----------------
+  // Админ-панель публикует retained-команду в топик /update. Устройства сразу
+  // проверяют apk/version.json и показывают баннер обновления (Android) или
+  // перезагружают сайт (браузер). Молча установить APK Android не позволяет —
+  // пользователь подтверждает установку в системном установщике.
+  const APP_UPDATE_URL_RE = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//;
+  function normalizeAppUpdate(src) {
+    if (!src || typeof src !== 'object') return null;
+    const versionCode = Math.min(999999999, Math.max(0, Math.round(Number(src.versionCode) || 0)));
+    const issuedAt = Math.max(0, Math.round(Number(src.issuedAt) || 0));
+    const idRaw = String(src.id == null ? '' : src.id).trim().slice(0, 48);
+    const id = idRaw || ('u' + issuedAt.toString(36) + '_' + versionCode.toString(36));
+    const urlRaw = String(src.url == null ? '' : src.url).trim().slice(0, 300);
+    const url = APP_UPDATE_URL_RE.test(urlRaw) ? urlRaw : '';
+    return {
+      id,
+      versionCode,
+      versionName: String(src.versionName == null ? '' : src.versionName).trim().slice(0, 32),
+      url,
+      publishedAt: String(src.publishedAt == null ? '' : src.publishedAt).trim().slice(0, 40),
+      issuedAt
+    };
+  }
+
   // ---------------- Сводка для админ-панели ----------------
   function scheduleSignature(schedule) {
     const cls = Array.isArray(schedule && schedule.classes) ? schedule.classes : [];
@@ -422,6 +446,7 @@
       onConfig: opts.onConfig || function () {},
       onAiKey: opts.onAiKey || function () {},
       onNews: opts.onNews || function () {},
+      onUpdate: opts.onUpdate || function () {},
       onPing: opts.onPing || function () {},
       onStatus: opts.onStatus || function () {}
     };
@@ -430,6 +455,7 @@
     const topicPeers = base + '/peers/';
     const topicAiKey = base + '/ai';
     const topicNews = base + '/news';
+    const topicUpdate = base + '/update';
     const topicPing = base + '/ping';
     const clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'pary_client';
     const conns = [];
@@ -444,7 +470,7 @@
 
     if (!room || !brokers.length) {
       handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
-      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, publishNews() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
+      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, publishNews() {}, publishUpdate() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
     }
 
     brokers.forEach((url, idx) => {
@@ -459,6 +485,7 @@
           conn.subscribe(topicConfig);
           conn.subscribe(topicAiKey);
           conn.subscribe(topicNews);
+          conn.subscribe(topicUpdate);
           conn.subscribe(topicPeers + '+');
           conn.subscribe(topicPing);
           if (lastSnapshot) conn.publish(topicPeers + lastSnapshot.deviceId, lastSnapshot, true);
@@ -476,6 +503,9 @@
           } else if (topic === topicNews) {
             if (String(data.room || room) !== room) return;
             handlers.onNews(data, url);
+          } else if (topic === topicUpdate) {
+            if (String(data.room || room) !== room) return;
+            handlers.onUpdate(data, url);
           } else if (topic.startsWith(topicPeers)) {
             if (data.v !== 1 || !data.deviceId) return;
             handlers.onPeer(data, url);
@@ -508,6 +538,15 @@
         if (stopped) return;
         const body = { v: 1, room, items: normalizeNews(items), updatedAt: Date.now() };
         conns.forEach((c) => c.publish(topicNews, body, true));
+      },
+      // Команда администратора «Обновить у всех»: retained-сообщение в комнате.
+      publishUpdate(info) {
+        if (stopped) return;
+        const src = Object.assign({}, info && typeof info === 'object' ? info : {});
+        src.issuedAt = Number(src.issuedAt) || Date.now();
+        const n = normalizeAppUpdate(src);
+        const body = Object.assign({ v: 1, room }, n);
+        conns.forEach((c) => c.publish(topicUpdate, body, true));
       },
       // Общий API-ключ ИИ: retained-сообщение в комнате, ключ видят все устройства.
       publishAiKey(key) {
@@ -551,6 +590,7 @@
     scheduleSignature,
     normalizeNewsItem,
     normalizeNews,
+    normalizeAppUpdate,
     latestPeers,
     summarizePeers,
     sha256Hex,
