@@ -72,6 +72,8 @@
   let lastSummary = null;
   const openDetails = new Set();
   let geo = { enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 };
+  const ADMIN_NEWS_KEY = 'pary.admin.news.v1';
+  let news = [];
 
   function loadGeo() {
     const lib = netLib();
@@ -89,6 +91,32 @@
     const lib = netLib();
     geo = lib ? lib.normalizeGeo(g) : Object.assign({ enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 }, g);
     try { localStorage.setItem('pary.admin.geo.v1', JSON.stringify(geo)); } catch (e) {}
+  }
+
+  // ---------------- Рассылки, новости и сообщения ----------------
+  function normalizeNewsList(items) {
+    const lib = netLib();
+    if (lib && typeof lib.normalizeNews === 'function') return lib.normalizeNews(items);
+    return Array.isArray(items)
+      ? items.filter((x) => x && typeof x === 'object' && String(x.text || '').trim()).slice(0, 30)
+      : [];
+  }
+  function loadAdminNews() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(ADMIN_NEWS_KEY) || '[]');
+      news = normalizeNewsList(raw);
+    } catch (e) { news = []; }
+  }
+  function saveAdminNews() {
+    try { localStorage.setItem(ADMIN_NEWS_KEY, JSON.stringify(news)); } catch (e) {}
+  }
+  function newsKindLabel(kind) {
+    return kind === 'important' ? '⚠️ Важно' : kind === 'message' ? '📢 Сообщение' : '📰 Новость';
+  }
+  function newsRecipientsCount(target, summary) {
+    const devices = summary && Array.isArray(summary.devices) ? summary.devices : [];
+    if (!target || target === 'all') return devices.length;
+    return devices.filter((p) => String(p.group || '').trim() === target).length;
   }
 
   // ---------------- Вход по PIN ----------------
@@ -170,6 +198,12 @@
         saveGeo(g);
         updateGeoForm();
         scheduleRender();
+      },
+      onNews: (msg) => {
+        if (!msg || typeof msg !== 'object') return;
+        news = normalizeNewsList(msg.items);
+        saveAdminNews();
+        renderNewsAdmin();
       },
       onPing: () => scheduleRender(),
       onStatus: (st) => {
@@ -373,6 +407,118 @@
     }).join('');
   }
 
+  // ---------------- Рендер: рассылки ----------------
+  function populateNewsTargets(summary) {
+    const sel = $('newsTargetSelect');
+    if (!sel) return;
+    const cur = sel.value || 'all';
+    const groups = (summary && Array.isArray(summary.groups) ? summary.groups : [])
+      .map((g) => String(g.name || '').trim())
+      .filter((name) => name && name !== 'Без группы');
+    const html = ['<option value="all">👥 Всем пользователям</option>']
+      .concat(groups.map((name) => '<option value="' + esc(name) + '">Группа: ' + esc(name) + '</option>'))
+      .join('');
+    if (sel.innerHTML !== html) sel.innerHTML = html;
+    sel.value = groups.includes(cur) ? cur : 'all';
+    updateNewsRecipients(summary);
+  }
+  function updateNewsRecipients(summary) {
+    const el = $('newsRecipients');
+    if (!el) return;
+    const target = $('newsTargetSelect') && $('newsTargetSelect').value ? $('newsTargetSelect').value : 'all';
+    const n = newsRecipientsCount(target, summary || lastSummary);
+    const who = target === 'all' ? 'все устройства' : 'группа «' + target + '»';
+    el.textContent = 'Получателей сейчас в сети: ' + n + ' (' + who + '). Если устройство не в сети, оно получит рассылку при следующем подключении.';
+  }
+  function renderNewsAdmin() {
+    const box = $('newsAdminList');
+    const countEl = $('newsCount');
+    if (countEl) countEl.textContent = news.length ? '· ' + news.length : '';
+    if (!box) return;
+    if (!news.length) {
+      box.innerHTML = '<p class="admin-empty">Пока нет рассылок. Напишите сообщение выше — его получат все устройства в общей сети.</p>';
+      return;
+    }
+    const summary = lastSummary;
+    box.innerHTML = news.map((item) => {
+      const kind = item.kind || 'news';
+      const target = item.target || 'all';
+      const badgeClass = kind === 'important' ? 'red' : kind === 'message' ? 'blue' : '';
+      const cnt = summary ? newsRecipientsCount(target, summary) : null;
+      const targetText = target === 'all' ? 'Всем пользователям' : 'Группа: ' + target;
+      return '<article class="admin-news-item" data-news-id="' + esc(item.id) + '">'
+        + '<div class="admin-news-head">'
+        + '<div class="admin-badges">'
+        + '<span class="admin-badge ' + badgeClass + '">' + esc(newsKindLabel(kind)) + '</span>'
+        + '<span class="admin-badge">' + esc(targetText) + (cnt !== null ? ' · ' + cnt + ' устр.' : '') + '</span>'
+        + '</div>'
+        + '<time class="muted small">' + esc(fmtDateTime(item.createdAt)) + '</time>'
+        + '</div>'
+        + (item.title ? '<strong>' + esc(item.title) + '</strong>' : '')
+        + '<p class="admin-news-text">' + esc(item.text) + '</p>'
+        + '<div class="admin-news-actions"><button type="button" class="btn btn-danger-ghost btn-sm" data-news-del="' + esc(item.id) + '">Удалить</button></div>'
+        + '</article>';
+    }).join('');
+  }
+  function sendNews() {
+    const status = $('newsStatus');
+    const text = String(($('newsTextInput') && $('newsTextInput').value) || '').trim();
+    const title = String(($('newsTitleInput') && $('newsTitleInput').value) || '').trim();
+    const kindRaw = ($('newsKindSelect') && $('newsKindSelect').value) || 'news';
+    const kind = ['news', 'message', 'important'].includes(kindRaw) ? kindRaw : 'news';
+    const target = ($('newsTargetSelect') && $('newsTargetSelect').value) || 'all';
+    if (!text) {
+      if (status) status.textContent = 'Напишите текст сообщения.';
+      if ($('newsTextInput') && typeof $('newsTextInput').focus === 'function') $('newsTextInput').focus();
+      return;
+    }
+    if (!config().room || !mesh) {
+      if (status) status.textContent = 'Сеть не настроена — отправлять некуда (нет room в admin-config.js).';
+      return;
+    }
+    const item = {
+      id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      title: title.slice(0, 120),
+      text: text.slice(0, 1500),
+      kind,
+      target: target || 'all',
+      createdAt: Date.now()
+    };
+    news = normalizeNewsList([item].concat(news));
+    saveAdminNews();
+    try { mesh.publishNews(news); } catch (e) {}
+    if ($('newsTitleInput')) $('newsTitleInput').value = '';
+    if ($('newsTextInput')) $('newsTextInput').value = '';
+    renderNewsAdmin();
+    const cnt = newsRecipientsCount(item.target, lastSummary);
+    if (status) {
+      status.textContent = connected
+        ? 'Отправлено ✅ Сообщение получат устройства в сети (' + cnt + ' сейч.) и остальные при следующем подключении.'
+        : 'Сохранено; отправится, как только появится связь с сетью.';
+    }
+  }
+  function clearNewsForm() {
+    if ($('newsTitleInput')) $('newsTitleInput').value = '';
+    if ($('newsTextInput')) $('newsTextInput').value = '';
+    const status = $('newsStatus');
+    if (status) status.textContent = '';
+    if ($('newsTextInput') && typeof $('newsTextInput').focus === 'function') $('newsTextInput').focus();
+  }
+  function deleteNewsById(id) {
+    const targetId = String(id || '');
+    if (!targetId) return;
+    news = news.filter((x) => x.id !== targetId);
+    saveAdminNews();
+    if (mesh) { try { mesh.publishNews(news); } catch (e) {} }
+    renderNewsAdmin();
+    const status = $('newsStatus');
+    if (status) {
+      status.textContent = mesh && connected
+        ? 'Удалено у всех устройств ✅'
+        : 'Удалено локально; удаление разошлём, как только появится связь.';
+    }
+  }
+
   function renderAll() {
     const lib = netLib();
     if (!lib) return;
@@ -389,6 +535,8 @@
     renderGroups(summary, now);
     renderActivity(summary);
     renderGeoDevices(summary);
+    populateNewsTargets(summary);
+    renderNewsAdmin();
   }
 
   // ---------------- Геозона ----------------
@@ -479,11 +627,23 @@
     if (locate) locate.addEventListener('click', locateMe);
     const saveBtn = $('geoSaveBtn');
     if (saveBtn) saveBtn.addEventListener('click', saveGeoFromForm);
+    const sendNewsBtn = $('newsSendBtn');
+    if (sendNewsBtn) sendNewsBtn.addEventListener('click', sendNews);
+    const clearNewsBtn = $('newsClearFormBtn');
+    if (clearNewsBtn) clearNewsBtn.addEventListener('click', clearNewsForm);
+    const targetSel = $('newsTargetSelect');
+    if (targetSel) targetSel.addEventListener('change', () => updateNewsRecipients(lastSummary));
+    const newsBox = $('newsAdminList');
+    if (newsBox) newsBox.addEventListener('click', (e) => {
+      const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-news-del]') : null;
+      if (btn) deleteNewsById(btn.getAttribute('data-news-del'));
+    });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { /* ничего */ } });
   }
 
   function init() {
     loadGeo();
+    loadAdminNews();
     bind();
     updateGeoForm();
     let unlocked = false;
@@ -494,7 +654,9 @@
   // Экспорт для тестов/отладки
   window.ParyAdmin = {
     verifyPin, fmtAgo, fmtDistance, deviceLabel, fmtDateTime, plural,
-    get summary() { return lastSummary; }
+    sendNews, deleteNewsById, newsRecipientsCount,
+    get summary() { return lastSummary; },
+    get news() { return news.slice(); }
   };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

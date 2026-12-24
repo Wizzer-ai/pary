@@ -12,14 +12,19 @@ import android.os.Handler;
 import android.os.Looper;
 
 /**
- * Проверка геозоны для фонового напоминания: будит устройство, берёт
- * последнюю известную или новую точку и сообщает, рядом ли студент с университетом.
- * Если разрешения нет или точку получить не удалось — напоминание не показывается.
+ * Проверка геозоны для фонового напоминания или уведомления о прибытии:
+ * будит устройство, берёт последнюю известную или новую точку и сообщает,
+ * рядом ли студент с университетом. Если разрешения нет или точку получить
+ * не удалось — напоминание не показывается, а distanceMeters = -1.
  */
 public final class LocationGate {
 
     public interface Callback {
         void onResult(boolean inside);
+    }
+
+    public interface DistanceCallback {
+        void onResult(boolean inside, float distanceMeters);
     }
 
     // BroadcastReceiver (goAsync) живёт ограниченное время — укладываемся в 9 секунд.
@@ -35,18 +40,28 @@ public final class LocationGate {
         return fine || coarse;
     }
 
-    private static boolean inside(Location loc, double lat, double lon, double radius) {
-        if (loc == null) return false;
+    private static float distanceMeters(Location loc, double lat, double lon) {
+        if (loc == null) return -1f;
         float[] res = new float[1];
         Location.distanceBetween(loc.getLatitude(), loc.getLongitude(), lat, lon, res);
-        return res[0] <= radius;
+        return res[0];
     }
 
     public static void check(final Context ctx, final double lat, final double lon,
                              final double radius, final Callback cb) {
-        if (!hasPermission(ctx)) { cb.onResult(false); return; }
+        checkDistance(ctx, lat, lon, radius, new DistanceCallback() {
+            @Override
+            public void onResult(boolean inside, float distanceMeters) {
+                cb.onResult(inside);
+            }
+        });
+    }
+
+    public static void checkDistance(final Context ctx, final double lat, final double lon,
+                                     final double radius, final DistanceCallback cb) {
+        if (!hasPermission(ctx)) { cb.onResult(false, -1f); return; }
         final LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
-        if (lm == null) { cb.onResult(false); return; }
+        if (lm == null) { cb.onResult(false, -1f); return; }
 
         // 1) Свежая последняя известная точка — отвечаем сразу.
         Location best = null;
@@ -64,11 +79,12 @@ public final class LocationGate {
             }
         } catch (Exception ignored) {}
         if (best != null && System.currentTimeMillis() - best.getTime() < LAST_KNOWN_MAX_AGE_MS) {
-            cb.onResult(inside(best, lat, lon, radius));
+            float dist = distanceMeters(best, lat, lon);
+            cb.onResult(dist >= 0f && dist <= radius, dist);
             return;
         }
 
-        // 2) Иначе ждём одну точку от GPS или сети (не дольше 18 секунд).
+        // 2) Иначе ждём одну точку от GPS или сети (не дольше 9 секунд).
         final Handler handler = new Handler(Looper.getMainLooper());
         final boolean[] done = {false};
         final LocationListener listener = new LocationListener() {
@@ -78,7 +94,8 @@ public final class LocationGate {
                 done[0] = true;
                 try { lm.removeUpdates(this); } catch (Exception ignored) {}
                 handler.removeCallbacksAndMessages(null);
-                cb.onResult(inside(location, lat, lon, radius));
+                float dist = distanceMeters(location, lat, lon);
+                cb.onResult(dist >= 0f && dist <= radius, dist);
             }
 
             @Override
@@ -97,7 +114,7 @@ public final class LocationGate {
                 if (done[0]) return;
                 done[0] = true;
                 try { lm.removeUpdates(listener); } catch (Exception ignored) {}
-                cb.onResult(false);
+                cb.onResult(false, -1f);
             }
         };
         handler.postDelayed(timeout, TIMEOUT_MS);

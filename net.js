@@ -297,6 +297,42 @@
     return d !== null && d <= normalizeGeo(geo).radius;
   }
 
+  // ---------------- Сообщения, новости и рассылки администрации ----------------
+  // Список последних сообщений хранится retained-сообщением в топике /news:
+  // новое устройство сразу получает актуальные новости, а уже виденные
+  // сообщения не показываются повторно (дедупликация по id).
+  const NEWS_KINDS = ['news', 'message', 'important'];
+  const NEWS_MAX_ITEMS = 30;
+  function newsHash(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function normalizeNewsItem(src) {
+    if (!src || typeof src !== 'object') return null;
+    const text = String(src.text == null ? '' : src.text).trim().slice(0, 1500);
+    if (!text) return null;
+    const kind = NEWS_KINDS.includes(src.kind) ? src.kind : 'news';
+    const title = String(src.title == null ? '' : src.title).trim().slice(0, 120);
+    const targetRaw = String(src.target == null ? '' : src.target).trim().slice(0, 60);
+    const target = targetRaw && targetRaw.toLowerCase() !== 'all' ? targetRaw : 'all';
+    const createdAt = Number(src.createdAt) || 0;
+    const idRaw = String(src.id == null ? '' : src.id).trim().slice(0, 40);
+    const id = idRaw || ('n' + createdAt.toString(36) + '_' + newsHash(text).toString(36));
+    return { id, title, text, kind, target, createdAt };
+  }
+  function normalizeNews(items) {
+    if (!Array.isArray(items)) return [];
+    const map = new Map();
+    for (const it of items) {
+      const n = normalizeNewsItem(it);
+      if (n) map.set(n.id, n);
+    }
+    return [...map.values()]
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+      .slice(0, NEWS_MAX_ITEMS);
+  }
+
   // ---------------- Сводка для админ-панели ----------------
   function scheduleSignature(schedule) {
     const cls = Array.isArray(schedule && schedule.classes) ? schedule.classes : [];
@@ -385,6 +421,7 @@
       onPeer: opts.onPeer || function () {},
       onConfig: opts.onConfig || function () {},
       onAiKey: opts.onAiKey || function () {},
+      onNews: opts.onNews || function () {},
       onPing: opts.onPing || function () {},
       onStatus: opts.onStatus || function () {}
     };
@@ -392,6 +429,7 @@
     const topicConfig = base + '/config';
     const topicPeers = base + '/peers/';
     const topicAiKey = base + '/ai';
+    const topicNews = base + '/news';
     const topicPing = base + '/ping';
     const clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'pary_client';
     const conns = [];
@@ -406,7 +444,7 @@
 
     if (!room || !brokers.length) {
       handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
-      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
+      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, publishNews() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
     }
 
     brokers.forEach((url, idx) => {
@@ -420,6 +458,7 @@
         onConnect: () => {
           conn.subscribe(topicConfig);
           conn.subscribe(topicAiKey);
+          conn.subscribe(topicNews);
           conn.subscribe(topicPeers + '+');
           conn.subscribe(topicPing);
           if (lastSnapshot) conn.publish(topicPeers + lastSnapshot.deviceId, lastSnapshot, true);
@@ -434,6 +473,9 @@
           } else if (topic === topicAiKey) {
             if (String(data.room || room) !== room) return;
             handlers.onAiKey(data, url);
+          } else if (topic === topicNews) {
+            if (String(data.room || room) !== room) return;
+            handlers.onNews(data, url);
           } else if (topic.startsWith(topicPeers)) {
             if (data.v !== 1 || !data.deviceId) return;
             handlers.onPeer(data, url);
@@ -460,6 +502,12 @@
         if (stopped) return;
         const body = Object.assign({ v: 1, room, updatedAt: Date.now() }, cfg || {});
         conns.forEach((c) => c.publish(topicConfig, body, true));
+      },
+      // Сообщения, новости и рассылки администрации: retained-снимок списка.
+      publishNews(items) {
+        if (stopped) return;
+        const body = { v: 1, room, items: normalizeNews(items), updatedAt: Date.now() };
+        conns.forEach((c) => c.publish(topicNews, body, true));
       },
       // Общий API-ключ ИИ: retained-сообщение в комнате, ключ видят все устройства.
       publishAiKey(key) {
@@ -501,6 +549,8 @@
     geoConfigured,
     insideGeo,
     scheduleSignature,
+    normalizeNewsItem,
+    normalizeNews,
     latestPeers,
     summarizePeers,
     sha256Hex,

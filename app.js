@@ -297,8 +297,12 @@
   const POS_KEY = 'pary.lastpos.v1';
   const EVENTS_KEY = 'pary.events.v1';
   const DEVICE_KEY = 'pary.device.v1';
+  const ARRIVAL_KEY = 'pary.arrival.v1';
+  const NEWS_KEY = 'pary.news.v1';
   const MAX_EVENTS = 40;
   const GEO_FRESH_MS = 10 * 60 * 1000;
+  const ARRIVAL_COOLDOWN_MS = 20 * 60 * 1000;
+  const ARRIVAL_EXIT_MARGIN_M = 50;
 
   function netConfig() {
     const c = window.PARY_NET_CONFIG;
@@ -406,8 +410,65 @@
     saveGeoConfig(incoming);
     updateGeoUI();
     refreshGeoPosition(false);
+    handleGeoArrival();
     syncNativeReminders(true);
     scheduleNetPublish();
+  }
+
+  // ---------------- Уведомление о прибытии к университету ----------------
+  // Срабатывает при входе в радиус геозоны (переход «снаружи → внутри»).
+  // Повторное прибытие — не чаще раза в 20 минут; небольшой запас на выход
+  // (радиус + 50 м) защищает от колебаний GPS у границы.
+  function loadArrivalState() {
+    try {
+      const o = JSON.parse(localStorage.getItem(ARRIVAL_KEY) || 'null');
+      if (o && typeof o === 'object') {
+        return { inside: o.inside === true, at: Number(o.at) || 0, lastArrivalAt: Number(o.lastArrivalAt) || 0 };
+      }
+    } catch (e) {}
+    return { inside: false, at: 0, lastArrivalAt: 0 };
+  }
+  function saveArrivalState(st) {
+    try { localStorage.setItem(ARRIVAL_KEY, JSON.stringify(st)); } catch (e) {}
+  }
+  function buildArrivalText(d) {
+    const parts = ['Вы рядом с университетом (' + d + ' м от точки).'];
+    const classes = classesTodaySorted();
+    if (classes.length) {
+      const first = classes[0];
+      parts.push('Сегодня ' + classes.length + ' ' + plural(classes.length, ['пара', 'пары', 'пар'])
+        + ': первая в ' + first.start + ' — ' + first.subject + (first.room ? ', каб. ' + first.room : '') + '.');
+    } else {
+      parts.push('Сегодня пар нет.');
+    }
+    return parts.join(' ');
+  }
+  function handleGeoArrival() {
+    if (!geoConfigured() || !lastPos || !geoPositionFresh()) return;
+    if (!state.notifications || !state.notifications.enabled) return;
+    const d = geoDistance();
+    if (d === null) return;
+    const inside = d <= geoConfig.radius;
+    const outsideEnough = d > geoConfig.radius + ARRIVAL_EXIT_MARGIN_M;
+    const st = loadArrivalState();
+    const now = Date.now();
+    if (inside) {
+      if (!st.inside) {
+        const cooldownOk = !st.lastArrivalAt || now - st.lastArrivalAt >= ARRIVAL_COOLDOWN_MS;
+        if (cooldownOk) {
+          st.lastArrivalAt = now;
+          logEvent('geo_arrival', 'Прибыл к университету (' + d + ' м)');
+          deliverNotification('Вы прибыли к университету 🎓', buildArrivalText(d), 'pary-arrival');
+        }
+        st.inside = true;
+        st.at = now;
+        saveArrivalState(st);
+      }
+    } else if (outsideEnough && st.inside) {
+      st.inside = false;
+      st.at = now;
+      saveArrivalState(st);
+    }
   }
 
   let geoBusy = false;
@@ -470,6 +531,7 @@
         lastPos = { lat: Number(c.latitude), lon: Number(c.longitude), at: Date.now(), acc: Math.round(Number(c.accuracy) || 0) };
         geoPermState = 'granted';
         try { localStorage.setItem(POS_KEY, JSON.stringify(lastPos)); } catch (e) {}
+        handleGeoArrival();
         updateGeoUI();
         scheduleNetPublish();
         if (manual) {
@@ -596,6 +658,7 @@
       clientId: getDeviceId(),
       onConfig: (cfg) => applyGeoConfigFromNet(cfg),
       onAiKey: (msg) => { applySharedAiKeyFromNet(msg); },
+      onNews: (msg) => { applyNewsFromNet(msg); },
       onPing: () => { publishNetSnapshot(); },
       onStatus: (st) => {
         netConnected = !!(st && st.connected);
@@ -606,6 +669,157 @@
     try { logEvent('app_open', 'Открыл приложение'); } catch (e) {}
     publishNetSnapshot();
     setInterval(() => { if (document.visibilityState === 'visible') publishNetSnapshot(); }, 60000);
+  }
+
+  // ---------------- Сообщения, новости и рассылки администрации ----------------
+  // Админ-панель публикует retained-список в топик /news. Устройства
+  // показывают новые сообщения уведомлением и баннером, а всю историю —
+  // в разделе «Новости». Рассылка может быть всем или выбранной группе.
+  const NEWS_KINDS = ['news', 'message', 'important'];
+  const NEWS_MAX_ITEMS = 30;
+  const NEWS_KIND_LABEL = { news: '📰 Новость', message: '📢 Сообщение', important: '⚠️ Важно' };
+  function newsHash(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return h >>> 0;
+  }
+  function normalizeNewsItem(src) {
+    if (!src || typeof src !== 'object') return null;
+    const text = String(src.text == null ? '' : src.text).trim().slice(0, 1500);
+    if (!text) return null;
+    const kind = NEWS_KINDS.includes(src.kind) ? src.kind : 'news';
+    const title = String(src.title == null ? '' : src.title).trim().slice(0, 120);
+    const targetRaw = String(src.target == null ? '' : src.target).trim().slice(0, 60);
+    const target = targetRaw && targetRaw.toLowerCase() !== 'all' ? targetRaw : 'all';
+    const createdAt = Number(src.createdAt) || 0;
+    const idRaw = String(src.id == null ? '' : src.id).trim().slice(0, 40);
+    const id = idRaw || ('n' + createdAt.toString(36) + '_' + newsHash(text).toString(36));
+    return { id, title, text, kind, target, createdAt };
+  }
+  function normalizeNewsItems(items) {
+    if (!Array.isArray(items)) return [];
+    const map = new Map();
+    items.forEach((it) => {
+      const n = normalizeNewsItem(it);
+      if (n) map.set(n.id, n);
+    });
+    return [...map.values()]
+      .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+      .slice(0, NEWS_MAX_ITEMS);
+  }
+  function newsTargetsUser(item) {
+    if (!item) return false;
+    if (!item.target || item.target === 'all') return true;
+    const group = String((state.profile && state.profile.group) || '').trim();
+    return !!group && group === item.target;
+  }
+  function loadNewsStore() {
+    try {
+      const raw = localStorage.getItem(NEWS_KEY);
+      if (!raw) return { items: [], seen: [], read: [], exists: false };
+      const obj = JSON.parse(raw);
+      return {
+        items: normalizeNewsItems(obj && obj.items),
+        seen: Array.isArray(obj && obj.seen) ? obj.seen.map(String).slice(-200) : [],
+        read: Array.isArray(obj && obj.read) ? obj.read.map(String).slice(-200) : [],
+        exists: true
+      };
+    } catch (e) { return { items: [], seen: [], read: [], exists: false }; }
+  }
+  function saveNewsStore(st) {
+    try {
+      localStorage.setItem(NEWS_KEY, JSON.stringify({
+        items: normalizeNewsItems(st.items),
+        seen: (st.seen || []).map(String).slice(-200),
+        read: (st.read || []).map(String).slice(-200)
+      }));
+    } catch (e) {}
+  }
+  function fmtNewsDate(ts) {
+    const t = Number(ts);
+    if (!t) return '';
+    try {
+      return new Date(t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+  function notificationForNews(item) {
+    const kind = NEWS_KINDS.includes(item.kind) ? item.kind : 'news';
+    const prefix = kind === 'important' ? '⚠️ Важно' : kind === 'message' ? '📢 Сообщение' : '📰 Новость';
+    const defTitle = kind === 'important' ? 'Важное сообщение от администрации'
+      : kind === 'message' ? 'Сообщение от администрации' : 'Новость от администрации';
+    const title = item.title ? prefix + ': ' + item.title : defTitle;
+    const body = item.text.length > 500 ? item.text.slice(0, 499) + '…' : item.text;
+    return { title, body };
+  }
+  function applyNewsFromNet(msg) {
+    if (!msg || typeof msg !== 'object') return;
+    const incoming = normalizeNewsItems(msg.items);
+    const prev = loadNewsStore();
+    const incomingIds = new Set(incoming.map((i) => i.id));
+    const seen = new Set(prev.seen);
+    const fresh = [];
+    incoming.forEach((item) => {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        // На первом подключении старые рассылки не спамим уведомлениями —
+        // они просто появятся в разделе «Новости».
+        if (prev.exists && newsTargetsUser(item)) fresh.push(item);
+      }
+    });
+    const read = prev.read.filter((id) => incomingIds.has(id));
+    saveNewsStore({ items: incoming, seen: [...seen], read });
+    if (fresh.length) {
+      fresh.slice().sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0)).slice(-3).forEach((item) => {
+        const n = notificationForNews(item);
+        deliverNotification(n.title, n.body, 'pary-news-' + item.id, true);
+        logEvent('news', 'Сообщение от администрации: ' + (item.title || item.text.slice(0, 60)));
+      });
+    }
+    renderNews();
+    updateNewsBadge();
+  }
+  function newsUnreadCount() {
+    const st = loadNewsStore();
+    const read = new Set(st.read);
+    return st.items.filter((i) => newsTargetsUser(i) && !read.has(i.id)).length;
+  }
+  function updateNewsBadge() {
+    const el = $('newsNavBadge');
+    if (!el) return;
+    const n = newsUnreadCount();
+    el.textContent = n > 9 ? '9+' : String(n);
+    el.hidden = n === 0;
+  }
+  function markNewsRead() {
+    const st = loadNewsStore();
+    const read = new Set(st.read);
+    st.items.forEach((i) => { if (newsTargetsUser(i)) read.add(i.id); });
+    saveNewsStore({ items: st.items, seen: st.seen, read: [...read] });
+    updateNewsBadge();
+  }
+  function renderNews() {
+    const box = $('newsList');
+    if (!box) return;
+    const st = loadNewsStore();
+    const items = st.items.filter(newsTargetsUser);
+    if (!items.length) {
+      box.innerHTML = '<div class="empty"><div class="empty-emoji">📰</div><h3>Пока нет новостей</h3>'
+        + '<p>Здесь появятся сообщения, новости и рассылки от администрации — они приходят всем пользователям.</p></div>';
+      return;
+    }
+    const read = new Set(st.read);
+    box.innerHTML = items.map((item) => {
+      const kind = NEWS_KINDS.includes(item.kind) ? item.kind : 'news';
+      const unread = read.has(item.id) ? '' : ' is-unread';
+      return '<article class="news-item' + unread + '" data-news-id="' + esc(item.id) + '">'
+        + '<div class="news-head">'
+        + '<span class="news-kind news-kind-' + kind + '">' + esc(NEWS_KIND_LABEL[kind] || NEWS_KIND_LABEL.news) + '</span>'
+        + '<time class="news-date">' + esc(fmtNewsDate(item.createdAt)) + '</time>'
+        + '</div>'
+        + (item.title ? '<h3 class="news-title">' + esc(item.title) + '</h3>' : '')
+        + '<p class="news-text">' + esc(item.text) + '</p>'
+        + '</article>';
+    }).join('');
   }
 
   // ---------------- UI-хелперы ----------------
@@ -646,7 +860,7 @@
     const prev = currentTab;
     currentTab = tab;
     if (prev !== tab && typeof logEvent === 'function') {
-      const names = { schedule: 'Расписание', debts: 'Долги', teachers: 'Преподаватели' };
+      const names = { schedule: 'Расписание', debts: 'Долги', teachers: 'Преподаватели', news: 'Новости' };
       logEvent('tab', `Открыл раздел «${names[tab] || tab}»`);
     }
     document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.dataset.tab !== tab; });
@@ -655,6 +869,10 @@
       b.classList.toggle('is-active', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    if (tab === 'news' && typeof markNewsRead === 'function') {
+      markNewsRead();
+      renderNews();
+    }
     window.scrollTo(0, 0);
   }
   document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -989,6 +1207,8 @@
     renderDebts();
     renderTeachersList();
     renderTeacherDatalist();
+    renderNews();
+    updateNewsBadge();
   }
 
   // ---------------- Диалог: пара ----------------
@@ -2760,6 +2980,8 @@
     if (pn !== (prevP.name || '') || pg !== (prevP.group || '')) {
       state.profile = { name: pn, group: pg };
       logEvent('profile', pg ? `Профиль: ${pn || 'без имени'} · ${pg}` : `Профиль: ${pn || 'без имени'}`);
+      renderNews();
+      updateNewsBadge();
     }
     saveState();
   }
@@ -2830,12 +3052,17 @@
     $('notifyBanner').hidden = true;
   });
 
-  function deliverNotification(title, body, tag) {
+  function deliverNotification(title, body, tag, useNative) {
     showBanner(title, body);
     beep();
     try {
-      // В APK системные уведомления показывает нативный планировщик — не дублируем
-      if (!window.ParyNative && typeof Notification !== 'undefined' && Notification.permission === 'granted' && window.isSecureContext) {
+      if (window.ParyNative) {
+        // Напоминания в APK показывает нативный планировщик; рассылки и новости
+        // администрации показываем системным уведомлением через мост.
+        if (useNative && typeof window.ParyNative.showNotification === 'function') {
+          window.ParyNative.showNotification(String(tag || 'pary'), title, body);
+        }
+      } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && window.isSecureContext) {
         const n = new Notification(title, {
           body, tag,
           icon: 'icons/icon-192.png',
@@ -3049,6 +3276,11 @@
           version: 1,
           generatedAt: Date.now(),
           geo: geoConfigured() ? { lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius } : null,
+          // Геозона прибытия: Android сам проверяет её в фоне и показывает
+          // уведомление «Вы прибыли к университету».
+          arrival: geoConfigured() && state.notifications && state.notifications.enabled
+            ? { enabled: true, lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius }
+            : null,
           reminders: buildReminderPlan(30)
         };
         window.ParyNative.setReminders(JSON.stringify(plan));
@@ -3137,6 +3369,10 @@
   window.__paryApplyGeoConfig = applyGeoConfigFromNet;
   window.__paryRefreshGeoPosition = refreshGeoPosition;
   window.__paryApplySharedAiKey = applySharedAiKeyFromNet;
+  window.__paryApplyNews = applyNewsFromNet;
+  window.__paryLoadNews = loadNewsStore;
+  window.__paryHandleGeoArrival = handleGeoArrival;
+  window.__paryArrivalState = loadArrivalState;
   window.__paryProfileComplete = profileComplete;
 
   function checkReminders() {

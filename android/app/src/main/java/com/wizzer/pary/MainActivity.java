@@ -350,6 +350,15 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void showNotification(String id, String title, String body) {
+            // Рассылки и новости администрации из веб-части показываем системным уведомлением.
+            String key = id == null || id.isEmpty() ? "pary" : id;
+            String t = title == null || title.isEmpty() ? "Пары" : title;
+            String b = body == null ? "" : body;
+            NotificationHelper.show(MainActivity.this, key, t, b);
+        }
+
+        @JavascriptInterface
         public String getStatus() {
             boolean notifications = hasNotificationPermission();
             boolean exact = true;

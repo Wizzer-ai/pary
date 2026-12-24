@@ -119,6 +119,17 @@
           <button class="btn btn-primary" type="button" id="addTeacherEmptyBtn">＋ Добавить преподавателя</button>
         </div>
       </section>
+
+      <!-- ================= НОВОСТИ И СООБЩЕНИЯ ================= -->
+      <section id="tab-news" class="tab-panel" data-tab="news" aria-label="Новости" hidden>
+        <div class="section-head">
+          <div>
+            <h2>Новости и сообщения</h2>
+            <p class="muted">Сообщения, новости и рассылки от администрации</p>
+          </div>
+        </div>
+        <div id="newsList" class="card-list news-list"></div>
+      </section>
     </main>
 
     <nav class="bottom-nav" aria-label="Разделы">
@@ -133,6 +144,11 @@
       <button type="button" class="nav-btn" data-nav="teachers">
         <span class="nav-icon" aria-hidden="true">👩‍🏫</span>
         <span>Преподаватели</span>
+      </button>
+      <button type="button" class="nav-btn" data-nav="news">
+        <span class="nav-icon" aria-hidden="true">📰</span>
+        <span>Новости</span>
+        <span class="nav-badge" id="newsNavBadge" hidden></span>
       </button>
     </nav>
   </div>
@@ -552,7 +568,7 @@
 
       <section class="settings-section" id="geoSection">
         <h3>Напоминания возле университета</h3>
-        <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним. Для этого нужно разрешение на геолокацию.</p>
+        <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Для этого нужно разрешение на геолокацию (в приложении — «Всегда», чтобы работало в фоне).</p>
         <div class="permission-box">
           <span id="geoStatusText">Геолокация: проверяем…</span>
           <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>

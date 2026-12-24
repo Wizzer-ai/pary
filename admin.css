@@ -189,6 +189,22 @@ html, body.admin-body {
 @media (max-width: 620px) { .admin-geo-grid { grid-template-columns: 1fr 1fr; } .admin-geo-grid .field:last-child { grid-column: 1 / -1; } }
 .admin-geo-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+.admin-news-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
+@media (max-width: 520px) { .admin-news-grid { grid-template-columns: 1fr; } }
+.admin-news-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.admin-news-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.admin-news-text { margin: 0; font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.admin-news-actions { display: flex; justify-content: flex-end; }
+
 .admin-note {
   background: var(--info-weak);
   color: var(--info);

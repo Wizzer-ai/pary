@@ -21,8 +21,8 @@ public final class NotificationHelper {
             NotificationManager nm = ctx.getSystemService(NotificationManager.class);
             if (nm == null) return;
             NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID, "Напоминания", NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Пары, долги и приёмы преподавателей");
+                    CHANNEL_ID, "Уведомления «Пары»", NotificationManager.IMPORTANCE_HIGH);
+            channel.setDescription("Пары, долги, прибытие к университету и сообщения администрации");
             channel.enableVibration(true);
             nm.createNotificationChannel(channel);
         }

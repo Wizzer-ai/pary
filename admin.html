@@ -46,6 +46,7 @@
       <button type="button" class="admin-tab" data-atab="groups">Группы</button>
       <button type="button" class="admin-tab" data-atab="activity">Действия</button>
       <button type="button" class="admin-tab" data-atab="geo">Геозона</button>
+      <button type="button" class="admin-tab" data-atab="news">📢 Рассылки</button>
     </nav>
 
     <main class="admin-main">
@@ -122,6 +123,48 @@
         <section class="admin-card">
           <h2>Где сейчас устройства</h2>
           <div id="geoDevices" class="admin-list"></div>
+        </section>
+      </section>
+
+      <!-- Рассылки, новости и сообщения -->
+      <section class="admin-panel" data-apanel="news" hidden>
+        <section class="admin-card">
+          <h2>Сообщение, новость или рассылка</h2>
+          <p class="muted small">Сообщение получат все устройства в общей сети: оно всплывёт уведомлением и появится в разделе «Новости» приложения. Устройства не в сети получат рассылку при следующем подключении.</p>
+          <label class="field">
+            <span>Заголовок (необязательно)</span>
+            <input type="text" id="newsTitleInput" maxlength="120" placeholder="Например, перенос пар или важное объявление" autocomplete="off">
+          </label>
+          <div class="admin-news-grid">
+            <label class="field">
+              <span>Тип</span>
+              <select id="newsKindSelect">
+                <option value="news">📰 Новость</option>
+                <option value="message">📢 Сообщение</option>
+                <option value="important">⚠️ Важное</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Кому</span>
+              <select id="newsTargetSelect">
+                <option value="all">👥 Всем пользователям</option>
+              </select>
+            </label>
+          </div>
+          <label class="field">
+            <span>Текст сообщения</span>
+            <textarea id="newsTextInput" rows="4" maxlength="1500" placeholder="Напишите сообщение…"></textarea>
+          </label>
+          <div class="admin-geo-actions">
+            <button type="button" class="btn btn-primary" id="newsSendBtn">📢 Отправить</button>
+            <button type="button" class="btn btn-ghost" id="newsClearFormBtn">Очистить</button>
+          </div>
+          <p class="muted small" id="newsRecipients"></p>
+          <p class="muted small" id="newsStatus"></p>
+        </section>
+        <section class="admin-card">
+          <h2>Отправленные рассылки <span class="muted small" id="newsCount"></span></h2>
+          <div id="newsAdminList" class="admin-list"></div>
         </section>
       </section>
     </main>

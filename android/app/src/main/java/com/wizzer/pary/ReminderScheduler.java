@@ -44,6 +44,9 @@ public final class ReminderScheduler {
         long now = System.currentTimeMillis();
         try {
             JSONObject root = new JSONObject(json);
+            // Геозона прибытия к университету: Android проверяет её в фоне
+            // отдельным будильником, даже когда приложение закрыто.
+            ArrivalScheduler.applyPlan(ctx, root.optJSONObject("arrival"));
             JSONArray arr = root.optJSONArray("reminders");
             if (arr == null) return;
             int count = 0;
