@@ -4,9 +4,23 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      version_code:
+        description: 'versionCode нового APK (пусто — взять последнюю успешную сборку)'
+        required: false
+        default: ''
+      version_name:
+        description: 'versionName нового APK'
+        required: false
+        default: ''
+      published_at:
+        description: 'Время публикации APK (ISO 8601)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -52,6 +66,64 @@ jobs:
               raise SystemExit('room/pinHash not found in admin-config.js')
           p.write_text(s, encoding='utf-8')
           print('admin-config.js prepared, room present:', bool(room), 'pin hash present:', bool(pin_hash))
+          PY
+
+      - name: Prepare APK version info
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION_CODE: ${{ inputs.version_code }}
+          INPUT_VERSION_NAME: ${{ inputs.version_name }}
+          INPUT_PUBLISHED_AT: ${{ inputs.published_at }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, urllib.request
+          repo = os.environ.get('GITHUB_REPOSITORY', 'Wizzer-ai/pary')
+          token = os.environ.get('GH_TOKEN', '').strip()
+          apk_url = f'https://github.com/{repo}/releases/download/apk-latest/pary.apk'
+
+          def from_run(number, published=''):
+              try:
+                  number = int(number or 0)
+              except Exception:
+                  number = 0
+              if number <= 0:
+                  return None
+              return {
+                  'versionCode': number,
+                  'versionName': '1.0.' + str(number),
+                  'url': apk_url,
+                  'publishedAt': published or '',
+              }
+
+          info = None
+          input_code = (os.environ.get('INPUT_VERSION_CODE') or '').strip()
+          if input_code.isdigit():
+              info = from_run(input_code, (os.environ.get('INPUT_PUBLISHED_AT') or '').strip())
+              if info and (os.environ.get('INPUT_VERSION_NAME') or '').strip():
+                  info['versionName'] = os.environ['INPUT_VERSION_NAME'].strip()
+          if info is None:
+              # При обычном деплое сайта берём номер последней успешной сборки APK.
+              api = f'https://api.github.com/repos/{repo}/actions/workflows/android.yml/runs?status=success&per_page=1'
+              req = urllib.request.Request(api, headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Accept': 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'User-Agent': 'pary-pages',
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as r:
+                      runs = json.load(r).get('workflow_runs') or []
+                  if runs:
+                      run = runs[0]
+                      info = from_run(run.get('run_number'), run.get('updated_at') or run.get('created_at') or '')
+              except Exception as e:
+                  print('APK version info: не удалось получить последнюю сборку:', e)
+          if info is None:
+              info = {'versionCode': 0, 'versionName': '', 'url': apk_url, 'publishedAt': ''}
+          path = pathlib.Path('_site/apk/version.json')
+          path.parent.mkdir(parents=True, exist_ok=True)
+          path.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          print('APK version info:', info['versionCode'], info['versionName'], info['publishedAt'])
           PY
 
       - name: Setup Pages

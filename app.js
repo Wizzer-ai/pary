@@ -3323,12 +3323,142 @@
     } catch (e) {}
   }
 
+  // ---------------- Обновление приложения (APK) ----------------
+  // Сайт и веб-часть в APK обновляются у всех автоматически. Нативная часть (Java)
+  // обновляется по кнопке: приложение сверяет apk/version.json со своей версией,
+  // скачивает новый APK из релиза apk-latest и открывает системный установщик.
+  let appUpdateInfo = null;
+  let appUpdateCheckedAt = 0;
+  let appUpdateLoading = false;
+  const UPDATE_SKIP_KEY = 'pary.update.skip.v1';
+
+  function nativeAppVersion() {
+    if (!window.ParyNative) return null;
+    let code = null;
+    let name = '';
+    try {
+      if (typeof window.ParyNative.getVersionCode === 'function') {
+        const c = Number(window.ParyNative.getVersionCode());
+        if (isFinite(c) && c > 0) code = c;
+      }
+    } catch (e) {}
+    try {
+      if (typeof window.ParyNative.getVersionName === 'function') name = String(window.ParyNative.getVersionName() || '');
+    } catch (e) {}
+    if (!name) {
+      try { if (typeof window.ParyNative.getVersion === 'function') name = String(window.ParyNative.getVersion() || ''); } catch (e) {}
+    }
+    return { code, name: name.trim() };
+  }
+
+  function appUpdateAvailable() {
+    if (!window.ParyNative || !appUpdateInfo || !(Number(appUpdateInfo.versionCode) > 0)) return false;
+    const nv = nativeAppVersion();
+    if (!nv) return false;
+    // В старых APK ещё нет getVersionCode/installUpdate — им показываем кнопку со ссылкой на скачивание.
+    if (nv.code === null) return true;
+    return Number(appUpdateInfo.versionCode) > nv.code;
+  }
+
+  function updateSkippedVersion() {
+    try { return Number(localStorage.getItem(UPDATE_SKIP_KEY) || 0) || 0; } catch (e) { return 0; }
+  }
+
+  function renderAppUpdate() {
+    const avail = appUpdateAvailable();
+    const nv = nativeAppVersion();
+    const curName = nv && nv.code !== null && nv.name ? nv.name : '';
+    const newName = appUpdateInfo && appUpdateInfo.versionName ? String(appUpdateInfo.versionName) : '';
+    const banner = $('updateBanner');
+    if (banner) {
+      const skipped = appUpdateInfo && updateSkippedVersion() === Number(appUpdateInfo.versionCode);
+      banner.hidden = !avail || !!skipped;
+      const text = $('updateBannerText');
+      if (text) {
+        const parts = ['Доступно обновление приложения' + (newName ? ' ' + newName : '') + '.'];
+        if (curName) parts.push('У вас ' + curName + '.');
+        parts.push('Нажмите «Обновить» — данные и расписание сохранятся.');
+        text.textContent = parts.join(' ');
+      }
+    }
+    const box = $('nativeUpdateBox');
+    if (box) {
+      box.hidden = !avail;
+      const info = $('nativeUpdateText');
+      if (info && avail) {
+        const parts = [];
+        if (curName) parts.push('Установлена версия ' + curName + '.');
+        if (newName) parts.push('Доступна версия ' + newName + '.');
+        parts.push('Новый APK установится поверх старой версии, данные сохранятся.');
+        info.textContent = parts.join(' ');
+      }
+    }
+  }
+
+  function startAppUpdate() {
+    const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : '';
+    // Нативный установщик принимает только ссылки релиза GitHub; для старого APK — обычный переход.
+    if (window.ParyNative && typeof window.ParyNative.installUpdate === 'function') {
+      try {
+        window.ParyNative.installUpdate(rawUrl);
+        return;
+      } catch (e) {}
+    }
+    const url = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//.test(rawUrl) ? rawUrl : 'apk/';
+    window.location.href = url;
+  }
+
+  function skipAppUpdate() {
+    if (!appUpdateInfo) return;
+    try { localStorage.setItem(UPDATE_SKIP_KEY, String(Number(appUpdateInfo.versionCode) || 0)); } catch (e) {}
+    renderAppUpdate();
+  }
+
+  function loadAppUpdateInfo(force) {
+    if (!window.ParyNative) return Promise.resolve(null);
+    const now = Date.now();
+    if (!force && appUpdateCheckedAt && now - appUpdateCheckedAt < 10 * 60 * 1000) {
+      renderAppUpdate();
+      return Promise.resolve(appUpdateInfo);
+    }
+    if (typeof window.fetch !== 'function') return Promise.resolve(appUpdateInfo);
+    if (appUpdateLoading) return Promise.resolve(appUpdateInfo);
+    appUpdateLoading = true;
+    return window.fetch('apk/version.json?ts=' + now, { cache: 'no-store' })
+      .then((r) => (r && r.ok ? r.json() : null))
+      .then((data) => {
+        appUpdateLoading = false;
+        if (data && typeof data === 'object' && Number(data.versionCode) > 0) {
+          appUpdateInfo = {
+            versionCode: Number(data.versionCode) || 0,
+            versionName: String(data.versionName || ''),
+            url: String(data.url || ''),
+            publishedAt: String(data.publishedAt || '')
+          };
+          appUpdateCheckedAt = now;
+        }
+        renderAppUpdate();
+        return appUpdateInfo;
+      })
+      .catch(() => {
+        appUpdateLoading = false;
+        renderAppUpdate();
+        return appUpdateInfo;
+      });
+  }
+
   function setupNative() {
     if (!window.ParyNative) return;
     const section = $('nativeNotifySection');
     if (section) section.hidden = false;
     const dl = $('apkDownloadSection');
     if (dl) dl.hidden = true;
+    const updateBannerBtn = $('updateBannerBtn');
+    if (updateBannerBtn) updateBannerBtn.addEventListener('click', startAppUpdate);
+    const updateLaterBtn = $('updateBannerLaterBtn');
+    if (updateLaterBtn) updateLaterBtn.addEventListener('click', skipAppUpdate);
+    const nativeUpdateBtn = $('nativeUpdateBtn');
+    if (nativeUpdateBtn) nativeUpdateBtn.addEventListener('click', startAppUpdate);
     const testBtn = $('nativeTestBtn');
     if (testBtn) testBtn.addEventListener('click', () => {
       try {
@@ -3350,6 +3480,8 @@
     try { window.ParyNative.requestPermissions(); } catch (e) {}
     updateNativeStatus();
     syncNativeReminders(true);
+    renderAppUpdate();
+    loadAppUpdateInfo(true);
   }
 
   window.__parySyncNative = (immediate) => syncNativeReminders(immediate !== false);
@@ -3362,6 +3494,8 @@
     if (geoConfigured()) refreshGeoPosition(false);
     checkReminders();
     scheduleNetPublish();
+    renderAppUpdate();
+    loadAppUpdateInfo(false);
   };
   window.__paryBuildReminderPlan = buildReminderPlan;
   window.__paryBuildNetSnapshot = buildNetSnapshot;
@@ -3374,6 +3508,19 @@
   window.__paryHandleGeoArrival = handleGeoArrival;
   window.__paryArrivalState = loadArrivalState;
   window.__paryProfileComplete = profileComplete;
+  window.__paryCheckAppUpdate = loadAppUpdateInfo;
+  window.__paryRenderAppUpdate = renderAppUpdate;
+  window.__parySetAppUpdateInfo = (info) => {
+    appUpdateInfo = info && Number(info.versionCode) > 0 ? {
+      versionCode: Number(info.versionCode) || 0,
+      versionName: String(info.versionName || ''),
+      url: String(info.url || ''),
+      publishedAt: String(info.publishedAt || '')
+    } : null;
+    renderAppUpdate();
+    return appUpdateInfo;
+  };
+  window.__paryStartAppUpdate = startAppUpdate;
 
   function checkReminders() {
     const n = state.notifications;
@@ -3824,6 +3971,7 @@
         updateNativeStatus();
         syncNativeReminders(false);
         scheduleNetPublish();
+        loadAppUpdateInfo(false);
       }
     });
   }

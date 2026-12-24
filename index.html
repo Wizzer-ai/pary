@@ -33,6 +33,14 @@
     </header>
 
     <main id="main">
+      <div class="update-banner" id="updateBanner" role="status" hidden>
+        <div class="update-banner-text" id="updateBannerText">Доступно обновление приложения.</div>
+        <div class="update-banner-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="updateBannerBtn">⬆️ Обновить</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="updateBannerLaterBtn">Позже</button>
+        </div>
+      </div>
+
       <!-- ================= РАСПИСАНИЕ ================= -->
       <section id="tab-schedule" class="tab-panel" data-tab="schedule" aria-label="Расписание">
         <div class="schedule-toolbar">
@@ -595,6 +603,10 @@
         <h3>Фоновые уведомления (приложение)</h3>
         <p class="muted small">В установленном приложении напоминания приходят, даже когда оно закрыто. На Xiaomi/Redmi дополнительно включите автозапуск и снимите ограничения батареи.</p>
         <p class="muted small" id="nativeNotifyStatus"></p>
+        <div class="native-update-box" id="nativeUpdateBox" hidden>
+          <p class="muted small" id="nativeUpdateText"></p>
+          <button type="button" class="btn btn-primary btn-block" id="nativeUpdateBtn">⬆️ Обновить приложение</button>
+        </div>
         <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
         <button type="button" class="btn btn-outline btn-block" id="nativeLocationBtn">📍 Разрешить геолокацию («Всегда»)</button>
         <button type="button" class="btn btn-ghost btn-block" id="nativeExactAlarmBtn">⏰ Точные будильники</button>
@@ -605,7 +617,7 @@
 
       <section class="settings-section" id="apkDownloadSection">
         <h3>Приложение для Android</h3>
-        <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто.</p>
+        <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто. Новые версии устанавливаются поверх старой — расписание и настройки сохраняются, а в самом приложении появляется кнопка «Обновить».</p>
         <a class="btn btn-primary btn-block" href="apk/" target="_blank" rel="noopener">📥 Скачать APK</a>
       </section>
 

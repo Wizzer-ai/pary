@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private boolean notificationAsked = false;
     private boolean exactAlarmAsked = false;
+    private String pendingUpdateUrl = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -301,7 +302,45 @@ public class MainActivity extends Activity {
         super.onResume();
         if (webView != null) webView.onResume();
         ReminderScheduler.rescheduleSaved(this);
+        // Пользователь вернулся из настроек «Установка неизвестных приложений» — продолжаем обновление.
+        if (pendingUpdateUrl != null && AppUpdater.canInstall(this)) {
+            String url = pendingUpdateUrl;
+            pendingUpdateUrl = null;
+            AppUpdater.downloadAndInstall(this, url, this::runOnUiThread);
+        }
         updateJsStatus();
+    }
+
+    private void startAppUpdate(String url) {
+        final String target = AppUpdater.safeUrl(url);
+        if (!AppUpdater.canInstall(this)) {
+            pendingUpdateUrl = target;
+            Toast.makeText(this,
+                    "Разрешите установку обновлений для «Пары» и вернитесь в приложение",
+                    Toast.LENGTH_LONG).show();
+            AppUpdater.openInstallPermissionSettings(this);
+            return;
+        }
+        AppUpdater.downloadAndInstall(this, target, this::runOnUiThread);
+    }
+
+    private String appVersionName() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName == null ? "" : info.versionName;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private int appVersionCode() {
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) return (int) info.getLongVersionCode();
+            return info.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     @Override
@@ -398,7 +437,23 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "1.1";
+            return appVersionName();
+        }
+
+        @JavascriptInterface
+        public String getVersionName() {
+            return appVersionName();
+        }
+
+        @JavascriptInterface
+        public int getVersionCode() {
+            return appVersionCode();
+        }
+
+        @JavascriptInterface
+        public void installUpdate(String url) {
+            // Скачивает свежий APK из релиза и открывает системный установщик (поверх старой версии).
+            runOnUiThread(() -> startAppUpdate(url));
         }
     }
 }

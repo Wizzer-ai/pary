@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   build:
@@ -48,18 +49,57 @@ jobs:
       - name: Prepare APK
         run: cp android/app/build/outputs/apk/release/app-release.apk pary.apk
 
+      - name: Prepare update info
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+          n = int(os.environ.get('GITHUB_RUN_NUMBER', '0') or 0)
+          info = {
+              'versionCode': n,
+              'versionName': '1.0.' + str(n),
+              'url': 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk',
+              'publishedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+          }
+          pathlib.Path('apk').mkdir(exist_ok=True)
+          pathlib.Path('apk/version.json').write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          print('version info:', info)
+          PY
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: pary-apk
-          path: pary.apk
+          path: |
+            pary.apk
+            apk/version.json
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
           name: "Пары — APK"
-          body: "Приложение «Пары» с фоновыми уведомлениями. Скачайте pary.apk и установите на Android. Обновления ставятся поверх старой версии, данные сохраняются."
-          files: pary.apk
+          body: "Приложение «Пары»: фоновые уведомления, геозона прибытия, рассылки. В приложении есть кнопка «Обновить» — новый APK ставится поверх старой версии, данные сохраняются."
+          files: |
+            pary.apk
+            apk/version.json
           prerelease: true
           make_latest: false
+
+      - name: Update site version info
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          published_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          for attempt in 1 2 3 4; do
+            if gh workflow run pages.yml --ref main \
+              -f version_code="${GITHUB_RUN_NUMBER}" \
+              -f version_name="1.0.${GITHUB_RUN_NUMBER}" \
+              -f published_at="${published_at}"; then
+              echo "Пересборка сайта запущена (versionCode ${GITHUB_RUN_NUMBER})"
+              exit 0
+            fi
+            echo "Попытка ${attempt} не удалась, повтор через 5 секунд…"
+            sleep 5
+          done
+          echo "::warning::Не удалось запустить пересборку сайта — apk/version.json обновится при следующем деплое сайта"
+          exit 0

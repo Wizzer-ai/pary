@@ -16,7 +16,7 @@ android {
         minSdk = 24
         targetSdk = 34
         versionCode = paryVersionCode
-        versionName = "1.0"
+        versionName = "1.0.$paryVersionCode"
     }
 
     signingConfigs {
@@ -42,4 +42,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    // FileProvider нужен, чтобы передать скачанный APK системному установщику.
+    implementation("androidx.core:core:1.13.1")
 }

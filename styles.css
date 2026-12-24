@@ -1078,6 +1078,33 @@ dialog.sheet-wide { width: min(96vw, 640px); }
 /* Предупреждение в настройках фоновых уведомлений (APK) */
 .native-warn { color: var(--warning); font-weight: 600; }
 
+/* Обновление APK: баннер в приложении и блок в настройках */
+.update-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 14px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-weak);
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  color: var(--text);
+}
+.update-banner-text { font-size: 13.5px; line-height: 1.4; }
+.update-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.update-banner-actions .btn { flex: 1 1 auto; }
+.native-update-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-weak);
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+.native-update-box p { margin: 0; }
+
 /* Масштаб интерфейса */
 .ui-scale-row { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
 .ui-scale-row input[type="range"] { flex: 1; accent-color: var(--primary); height: 28px; }
