@@ -78,8 +78,10 @@ jobs:
           python3 - <<'PY'
           import json, os, pathlib, urllib.request
           repo = os.environ.get('GITHUB_REPOSITORY', 'Wizzer-ai/pary')
+          owner, name = repo.split('/', 1)
           token = os.environ.get('GH_TOKEN', '').strip()
-          apk_url = f'https://github.com/{repo}/releases/download/apk-latest/pary.apk'
+          # APK раздаётся самим сайтом: аккаунт GitHub для скачивания и обновления не нужен.
+          apk_url = f'https://{owner.lower()}.github.io/{name}/apk/pary.apk'
 
           def from_run(number, published=''):
               try:
@@ -124,6 +126,69 @@ jobs:
           path.parent.mkdir(parents=True, exist_ok=True)
           path.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           print('APK version info:', info['versionCode'], info['versionName'], info['publishedAt'])
+          PY
+
+      - name: Put APK on site
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, time, urllib.request
+          repo = os.environ.get('GITHUB_REPOSITORY', 'Wizzer-ai/pary')
+          token = os.environ.get('GH_TOKEN', '').strip()
+          out = pathlib.Path('_site/apk/pary.apk')
+          out.parent.mkdir(parents=True, exist_ok=True)
+          headers = {
+              'Authorization': 'Bearer ' + token,
+              'Accept': 'application/vnd.github+json',
+              'X-GitHub-Api-Version': '2022-11-28',
+              'User-Agent': 'pary-pages',
+          }
+          last_err = None
+          for attempt in range(4):
+              try:
+                  # Берём тот же pary.apk, что лежит в релизе apk-latest, и кладём его
+                  # в сайт: https://<owner>.github.io/<repo>/apk/pary.apk отдаётся
+                  # GitHub Pages без входа в аккаунт и без перехода на GitHub.
+                  api = f'https://api.github.com/repos/{repo}/releases/tags/apk-latest'
+                  req = urllib.request.Request(api, headers=headers)
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      release = json.load(r)
+                  asset = None
+                  for a in release.get('assets') or []:
+                      if a.get('name') == 'pary.apk':
+                          asset = a
+                          break
+                  if asset is None:
+                      raise RuntimeError('в релизе apk-latest нет pary.apk')
+                  dl_headers = {
+                      'Authorization': 'Bearer ' + token,
+                      'Accept': 'application/octet-stream',
+                      'User-Agent': 'pary-pages',
+                  }
+                  req2 = urllib.request.Request(asset['url'], headers=dl_headers)
+                  tmp = out.with_suffix('.apk.tmp')
+                  total = 0
+                  with urllib.request.urlopen(req2, timeout=120) as r, open(tmp, 'wb') as f:
+                      while True:
+                          chunk = r.read(256 * 1024)
+                          if not chunk:
+                              break
+                          f.write(chunk)
+                          total += len(chunk)
+                  if total < 100000:
+                      raise RuntimeError('скачанный APK слишком маленький: %d байт' % total)
+                  tmp.replace(out)
+                  print('APK для сайта готов:', total, 'байт')
+                  last_err = None
+                  break
+              except Exception as e:
+                  last_err = e
+                  print('APK для сайта: попытка', attempt + 1, 'не удалась:', e)
+                  if attempt < 3:
+                      time.sleep(5)
+          if last_err is not None:
+              raise SystemExit('Не удалось положить APK на сайт: %s' % last_err)
           PY
 
       - name: Setup Pages

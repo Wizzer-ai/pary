@@ -62,7 +62,7 @@ jobs:
           info = {
               'versionCode': n,
               'versionName': '1.0.' + str(n),
-              'url': 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk',
+              'url': 'https://wizzer-ai.github.io/pary/apk/pary.apk',
               'publishedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
           }
           pathlib.Path('apk').mkdir(exist_ok=True)

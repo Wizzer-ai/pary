@@ -338,7 +338,9 @@
   // проверяют apk/version.json и показывают баннер обновления (Android) или
   // перезагружают сайт (браузер). Молча установить APK Android не позволяет —
   // пользователь подтверждает установку в системном установщике.
-  const APP_UPDATE_URL_RE = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//;
+  // APK раздаётся прямо с сайта (apk/pary.apk) — без перехода на GitHub и без аккаунта.
+  // Ссылки на релиз GitHub оставлены для совместимости со старыми версиями APK.
+  const APP_UPDATE_URL_RE = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/;
   function normalizeAppUpdate(src) {
     if (!src || typeof src !== 'object') return null;
     const versionCode = Math.min(999999999, Math.max(0, Math.round(Number(src.versionCode) || 0)));

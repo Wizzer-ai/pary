@@ -20,13 +20,19 @@ import java.net.URL;
 import java.util.Locale;
 
 /**
- * Обновление APK по кнопке из веб-части: скачивает новый pary.apk из релиза apk-latest
- * и передаёт его системному установщику (установка поверх старой версии, данные сохраняются).
- * Полностью тихая установка на обычном Android невозможна — система попросит подтверждение.
+ * Обновление APK по кнопке из веб-части: скачивает новый pary.apk прямо с сайта
+ * (https://wizzer-ai.github.io/pary/apk/pary.apk — без аккаунта GitHub и без перехода
+ * на GitHub) и передаёт его системному установщику (установка поверх старой версии,
+ * данные сохраняются). Ссылки релиза GitHub оставлены для совместимости со старыми
+ * версиями APK и как резерв. Полностью тихая установка на обычном Android невозможна —
+ * система попросит подтверждение.
  */
 final class AppUpdater {
-    static final String APK_URL = "https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk";
-    private static final String ALLOWED_PREFIX = "https://github.com/Wizzer-ai/pary/releases/";
+    static final String APK_URL = "https://wizzer-ai.github.io/pary/apk/pary.apk";
+    private static final String[] ALLOWED_PREFIXES = {
+            "https://wizzer-ai.github.io/pary/",
+            "https://github.com/Wizzer-ai/pary/releases/"
+    };
     private static final int MAX_REDIRECTS = 6;
     private static final long MAX_BYTES = 80L * 1024 * 1024;
     private static final long MIN_BYTES = 1000;
@@ -36,7 +42,11 @@ final class AppUpdater {
     static boolean isAllowedUrl(String url) {
         if (url == null) return false;
         String u = url.trim();
-        return u.startsWith(ALLOWED_PREFIX) && u.toLowerCase(Locale.ROOT).endsWith(".apk");
+        if (!u.toLowerCase(Locale.ROOT).endsWith(".apk")) return false;
+        for (String prefix : ALLOWED_PREFIXES) {
+            if (u.startsWith(prefix)) return true;
+        }
+        return false;
     }
 
     static String safeUrl(String url) {

@@ -3485,14 +3485,14 @@
 
   function startAppUpdate() {
     const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : '';
-    // Нативный установщик принимает только ссылки релиза GitHub; для старого APK — обычный переход.
+    // Нативный установщик принимает ссылки сайта (apk/pary.apk) и релиза GitHub; для старого APK — обычный переход.
     if (window.ParyNative && typeof window.ParyNative.installUpdate === 'function') {
       try {
         window.ParyNative.installUpdate(rawUrl);
         return;
       } catch (e) {}
     }
-    const url = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//.test(rawUrl) ? rawUrl : 'apk/';
+    const url = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/.test(rawUrl) ? rawUrl : 'apk/';
     window.location.href = url;
   }
 
@@ -3512,7 +3512,7 @@
     const versionCode = Math.max(0, Math.round(Number(msg.versionCode) || 0));
     const issuedAt = Math.max(0, Math.round(Number(msg.issuedAt) || 0));
     const urlRaw = String(msg.url == null ? '' : msg.url).trim().slice(0, 300);
-    const url = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//.test(urlRaw) ? urlRaw : '';
+    const url = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/.test(urlRaw) ? urlRaw : '';
     const idRaw = String(msg.id == null ? '' : msg.id).trim().slice(0, 48);
     return {
       id: idRaw || ('u' + issuedAt.toString(36) + '_' + versionCode.toString(36)),

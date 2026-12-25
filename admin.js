@@ -74,7 +74,10 @@
   let geo = { enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 };
   const ADMIN_NEWS_KEY = 'pary.admin.news.v1';
   const ADMIN_UPDATE_KEY = 'pary.admin.update.v1';
-  const DEFAULT_APK_URL = 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk';
+  // APK раздаётся самим сайтом (без GitHub и без аккаунта); релиз GitHub —
+  // резервная ссылка для старых установленных версий APK.
+  const DEFAULT_APK_URL = 'https://wizzer-ai.github.io/pary/apk/pary.apk';
+  const APK_URL_RE = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/;
   // Карта Алмалыка (Ташкентская область): центр города и допустимый возраст точки.
   const ALMALYK_CENTER = { lat: 40.8447, lon: 69.5983, zoom: 13 };
   const MAP_STALE_MS = 30 * 60 * 1000;
@@ -145,7 +148,7 @@
     const versionCode = Math.min(999999999, Math.max(0, Math.round(Number(data.versionCode) || 0)));
     if (!versionCode) return null;
     const urlRaw = String(data.url == null ? '' : data.url).trim();
-    const url = /^https:\/\/github\.com\/Wizzer-ai\/pary\/releases\//.test(urlRaw) ? urlRaw : DEFAULT_APK_URL;
+    const url = APK_URL_RE.test(urlRaw) ? urlRaw : DEFAULT_APK_URL;
     return {
       versionCode,
       versionName: String(data.versionName == null ? '' : data.versionName).trim().slice(0, 32),
