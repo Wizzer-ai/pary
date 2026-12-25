@@ -199,14 +199,10 @@ public class MainActivity extends Activity {
     private void clearWebGeoPermission() {
         try {
             GeolocationPermissions gp = GeolocationPermissions.getInstance();
-            java.util.Set<String> origins = gp.getOrigins();
-            if (origins != null) {
-                for (String o : origins) {
-                    if (o != null && o.contains("wizzer-ai.github.io")) gp.clear(o);
-                }
-            }
+            // Очищаем решение WebView для нашего сайта во всех вариантах записи origin.
             gp.clear("https://wizzer-ai.github.io");
             gp.clear("https://wizzer-ai.github.io/");
+            gp.clear(APP_URL);
         } catch (Exception ignored) {}
     }
 
