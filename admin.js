@@ -611,12 +611,12 @@
     if (!summary.devices.length) { box.innerHTML = '<p class="admin-empty">Нет данных с устройств.</p>'; return; }
     box.innerHTML = summary.devices.map((p) => {
       const g = p.geo && typeof p.geo === 'object' ? p.geo : {};
-      const badge = !g.enabled
-        ? '<span class="admin-badge">геозона выключена</span>'
+      const badge = !geoShareOn(g)
+        ? '<span class="admin-badge">геоданные выключены</span>'
         : (g.inside === true ? '<span class="admin-badge green">рядом</span>' : (g.inside === false ? '<span class="admin-badge warn">далеко</span>' : '<span class="admin-badge">нет точки</span>'));
       const pos = g.lastLat !== undefined && g.lastLat !== null
         ? `${Number(g.lastLat).toFixed(5)}, ${Number(g.lastLon).toFixed(5)} · ${esc(fmtDistance(g.distance))} · ${esc(fmtAgo(g.lastAt, Date.now()))}`
-        : 'точка ещё не определялась';
+        : 'точка ещё не определена (' + esc(geoNoPointReason(g)) + ')';
       return `<div class="admin-schedule">
         <div class="admin-group-title"><strong>${esc(deviceLabel(p))}</strong> ${badge}</div>
         <p class="muted small" style="margin:6px 0 0">${pos}${p.platform === 'android' ? ' · Android' : ''}</p>
@@ -628,6 +628,20 @@
   // На карте показываются устройства, у которых включены геоданные и уже есть
   // последняя известная точка (geo.lastLat / geo.lastLon из снимка устройства).
   // В основном приложении этой карты нет — координаты видны только админу.
+  // Геоданные для карты включены, если пользователь не выключил передачу точки
+  // (share). В старых снимках без share ориентируемся на прежний признак enabled.
+  function geoShareOn(g) {
+    if (!g || typeof g !== 'object') return false;
+    if (g.share !== undefined) return g.share !== false;
+    return g.enabled !== false;
+  }
+  function geoNoPointReason(g) {
+    if (!g || typeof g !== 'object') return 'нет данных о геолокации';
+    if (g.perm === 'denied' || g.perm === 'prompt' || g.permGranted === false) return 'нет разрешения на геолокацию';
+    if (g.lastError && g.lastError.text) return 'ошибка: ' + String(g.lastError.text).slice(0, 80);
+    if (g.permGranted === true) return 'разрешение есть, точка ещё не получена';
+    return 'точка ещё не определялась';
+  }
   function readGeoPoint(g) {
     if (!g || typeof g !== 'object') return null;
     const rawLat = g.lastLat, rawLon = g.lastLon;
@@ -646,8 +660,8 @@
     devices.forEach((p) => {
       if (!p || typeof p !== 'object') return;
       const g = p.geo && typeof p.geo === 'object' ? p.geo : null;
-      // Показываем только тех, у кого геоданные включены (g.enabled !== false).
-      if (!g || g.enabled === false) return;
+      // Показываем только тех, у кого включена передача геоданных (share).
+      if (!geoShareOn(g)) return;
       const pt = readGeoPoint(g);
       const lastAt = Number(g.lastAt) || 0;
       let distance = null;
@@ -674,6 +688,9 @@
         updatedAt: Number(p.updatedAt) || 0,
         label: deviceLabel(p),
         hasPoint: !!pt,
+        reason: pt ? '' : geoNoPointReason(g),
+        perm: g.perm ? String(g.perm) : '',
+        permGranted: g.permGranted === true,
         lat: pt ? pt.lat : null,
         lon: pt ? pt.lon : null,
         lastAt,
@@ -691,11 +708,13 @@
     const devices = summary && Array.isArray(summary.devices) ? summary.devices : [];
     const enabled = geoMapDevices(summary, now);
     const onMap = enabled.filter((d) => d.hasPoint).length;
+    const noPerm = enabled.filter((d) => !d.hasPoint && d.reason === 'нет разрешения на геолокацию').length;
     return {
       total: devices.length,
       enabled: enabled.length,
       onMap,
       noPoint: enabled.length - onMap,
+      noPerm,
       disabled: devices.length - enabled.length
     };
   }
@@ -888,6 +907,7 @@
       } else {
         parts.push('На карте: ' + stats.onMap + ' из ' + stats.enabled + ' устройств с включёнными геоданными.');
         if (stats.noPoint) parts.push('Точка ещё не определена: ' + stats.noPoint + '.');
+        if (stats.noPerm) parts.push('Нет разрешения на геолокацию: ' + stats.noPerm + ' — откройте приложение на устройстве и нажмите «Разрешить геолокацию».');
         if (stats.disabled) parts.push('Без геоданных: ' + stats.disabled + '.');
       }
       if (visible && !mapReady) parts.push('Карта не загрузилась — координаты доступны в списке ниже.');
@@ -910,7 +930,7 @@
         ? '<span class="admin-badge green">● онлайн</span>'
         : '<span class="admin-badge">○ ' + esc(fmtAgo(d.updatedAt, ts)) + '</span>');
       if (!d.hasPoint) {
-        badges.push('<span class="admin-badge">точка не определена</span>');
+        badges.push('<span class="admin-badge">' + (d.reason === 'нет разрешения на геолокацию' ? 'нет разрешения' : 'точка не определена') + '</span>');
       } else {
         if (d.stale) badges.push('<span class="admin-badge">точка устарела</span>');
         if (d.inside === true) badges.push('<span class="admin-badge green">📍 рядом</span>');
@@ -921,7 +941,9 @@
         ? '📍 ' + esc(d.lat.toFixed(5) + ', ' + d.lon.toFixed(5))
           + (d.distance !== null ? ' · ' + esc(fmtDistance(d.distance)) + ' до университета' : '')
           + ' · точка ' + esc(d.lastAt ? fmtAgo(d.lastAt, ts) : 'без времени')
-        : 'Геоданные включены, но координаты ещё не определялись. Откройте приложение на устройстве и разрешите геолокацию.';
+        : (d.reason === 'нет разрешения на геолокацию'
+          ? 'Геоданные включены, но на устройстве нет разрешения на геолокацию. Откройте приложение и нажмите «Разрешить геолокацию».'
+          : 'Геоданные включены, но координаты ещё не определены (' + esc(d.reason || 'точка ещё не определялась') + '). Откройте приложение на устройстве и разрешите геолокацию.');
       return '<div class="admin-map-device">'
         + '<div class="admin-group-title"><strong>' + esc(d.label) + '</strong><span class="admin-badges">' + badges.join('') + '</span></div>'
         + '<p class="muted small" style="margin:0">' + pos + '</p>'

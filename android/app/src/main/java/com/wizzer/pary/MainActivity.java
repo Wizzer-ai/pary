@@ -69,8 +69,12 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26) {
             settings.setSafeBrowsingEnabled(true);
         }
+        settings.setGeolocationEnabled(true);
 
         webView.addJavascriptInterface(new NativeBridge(), "ParyNative");
+        // В прежних версиях WebView мог запомнить отказ в геолокации ещё до выдачи
+        // системного разрешения — очищаем это состояние при каждом запуске.
+        clearWebGeoPermission();
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -101,8 +105,22 @@ public class MainActivity extends Activity {
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
                 // Разрешаем геолокацию только нашему сайту и только при выданном системном разрешении.
-                boolean ours = origin != null && origin.contains("wizzer-ai.github.io");
-                callback.invoke(origin, ours && hasLocationPermission(), true);
+                // Отказ не запоминаем (retain=false): иначе WebView навсегда запомнит «нельзя»,
+                // если страница спросила координаты до выдачи разрешения Android.
+                boolean ours = origin != null && origin.startsWith("https://wizzer-ai.github.io");
+                boolean allow = ours && hasLocationPermission();
+                callback.invoke(origin, allow, allow);
+                if (ours && !allow) {
+                    webView.post(() -> {
+                        if (hasLocationPermission() || isFinishing()) return;
+                        boolean asked = getSharedPreferences("pary_native", MODE_PRIVATE)
+                                .getBoolean("location_asked", false);
+                        boolean rationale = Build.VERSION.SDK_INT >= 23 && (
+                                shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+                                        || shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION));
+                        if (!asked || rationale) requestLocationFlow(false);
+                    });
+                }
             }
 
             @Override
@@ -176,6 +194,20 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    private void clearWebGeoPermission() {
+        try {
+            GeolocationPermissions gp = GeolocationPermissions.getInstance();
+            java.util.Set<String> origins = gp.getOrigins();
+            if (origins != null) {
+                for (String o : origins) {
+                    if (o != null && o.contains("wizzer-ai.github.io")) gp.clear(o);
+                }
+            }
+            gp.clear("https://wizzer-ai.github.io");
+            gp.clear("https://wizzer-ai.github.io/");
+        } catch (Exception ignored) {}
     }
 
     private boolean hasNotificationPermission() {
@@ -344,11 +376,13 @@ public class MainActivity extends Activity {
             updateJsStatus();
         } else if (requestCode == REQ_LOCATION) {
             if (hasLocationPermission()) {
+                clearWebGeoPermission();
                 ReminderScheduler.rescheduleSaved(this);
                 requestBackgroundLocationFlow(false);
             }
             updateJsStatus();
         } else if (requestCode == REQ_BACKGROUND_LOCATION) {
+            if (hasLocationPermission()) clearWebGeoPermission();
             ReminderScheduler.rescheduleSaved(this);
             updateJsStatus();
         }
@@ -454,6 +488,31 @@ public class MainActivity extends Activity {
             String t = title == null || title.isEmpty() ? "Пары" : title;
             String b = body == null ? "" : body;
             NotificationHelper.show(MainActivity.this, key, t, b);
+        }
+
+        @JavascriptInterface
+        public void requestLocation() {
+            // Координаты для карты и напоминаний через LocationManager — работает даже
+            // если геолокация WebView недоступна (например, без сервисов Google).
+            runOnUiThread(() -> {
+                if (!hasLocationPermission()) {
+                    if (webView != null) webView.evaluateJavascript(
+                            "window.__paryOnNativeLocationError && window.__paryOnNativeLocationError('permission');", null);
+                    return;
+                }
+                LocationGate.getPoint(MainActivity.this, (lat, lon, accuracy, timeMs) -> {
+                    if (webView == null) return;
+                    if (timeMs <= 0L) {
+                        webView.evaluateJavascript(
+                                "window.__paryOnNativeLocationError && window.__paryOnNativeLocationError('unavailable');", null);
+                    } else {
+                        String js = String.format(java.util.Locale.US,
+                                "window.__paryOnNativeLocation && window.__paryOnNativeLocation(%.6f, %.6f, %d, %d);",
+                                lat, lon, accuracy, timeMs);
+                        webView.evaluateJavascript(js, null);
+                    }
+                });
+            });
         }
 
         @JavascriptInterface

@@ -27,6 +27,11 @@ public final class LocationGate {
         void onResult(boolean inside, float distanceMeters);
     }
 
+    public interface PointCallback {
+        // timeMs == 0 — точку получить не удалось.
+        void onPoint(double lat, double lon, int accuracy, long timeMs);
+    }
+
     // BroadcastReceiver (goAsync) живёт ограниченное время — укладываемся в 9 секунд.
     private static final long TIMEOUT_MS = 9000;
     private static final long LAST_KNOWN_MAX_AGE_MS = 600000;
@@ -45,6 +50,90 @@ public final class LocationGate {
         float[] res = new float[1];
         Location.distanceBetween(loc.getLatitude(), loc.getLongitude(), lat, lon, res);
         return res[0];
+    }
+
+    private static Location bestLastKnown(LocationManager lm) {
+        Location best = null;
+        String[] providers = new String[]{
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+        };
+        for (String p : providers) {
+            try {
+                Location l = lm.getLastKnownLocation(p);
+                if (l != null && (best == null || l.getTime() > best.getTime())) best = l;
+            } catch (Exception ignored) {}
+        }
+        return best;
+    }
+
+    /**
+     * Возвращает текущую (или последнюю известную) точку устройства для карты.
+     * Свежая точка отдаётся сразу; иначе ждём обновление до 12 секунд, а при
+     * неудаче отдаём последнюю известную (даже старую), чтобы метка не пропадала.
+     */
+    public static void getPoint(final Context ctx, final PointCallback cb) {
+        if (!hasPermission(ctx)) { cb.onPoint(0, 0, 0, 0); return; }
+        final LocationManager lm = (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+        if (lm == null) { cb.onPoint(0, 0, 0, 0); return; }
+        final Location last = bestLastKnown(lm);
+        final long now = System.currentTimeMillis();
+        if (last != null && now - last.getTime() < 60000L) {
+            cb.onPoint(last.getLatitude(), last.getLongitude(), (int) Math.round(last.getAccuracy()), last.getTime());
+            return;
+        }
+        final Handler handler = new Handler(Looper.getMainLooper());
+        final boolean[] done = {false};
+        final LocationListener listener = new LocationListener() {
+            @Override
+            public void onLocationChanged(Location location) {
+                if (done[0]) return;
+                done[0] = true;
+                try { lm.removeUpdates(this); } catch (Exception ignored) {}
+                handler.removeCallbacksAndMessages(null);
+                cb.onPoint(location.getLatitude(), location.getLongitude(),
+                        (int) Math.round(location.getAccuracy()), location.getTime());
+            }
+
+            @Override
+            public void onStatusChanged(String provider, int status, Bundle extras) {}
+
+            @Override
+            public void onProviderEnabled(String provider) {}
+
+            @Override
+            public void onProviderDisabled(String provider) {}
+        };
+        final Runnable timeout = new Runnable() {
+            @Override
+            public void run() {
+                if (done[0]) return;
+                done[0] = true;
+                try { lm.removeUpdates(listener); } catch (Exception ignored) {}
+                if (last != null) {
+                    cb.onPoint(last.getLatitude(), last.getLongitude(),
+                            (int) Math.round(last.getAccuracy()), last.getTime());
+                } else {
+                    cb.onPoint(0, 0, 0, 0);
+                }
+            }
+        };
+        handler.postDelayed(timeout, 12000L);
+        boolean requested = false;
+        String[] providers = new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
+        for (String p : providers) {
+            try {
+                if (lm.isProviderEnabled(p)) {
+                    lm.requestLocationUpdates(p, 0L, 0f, listener, Looper.getMainLooper());
+                    requested = true;
+                }
+            } catch (Exception ignored) {}
+        }
+        if (!requested) {
+            handler.removeCallbacks(timeout);
+            timeout.run();
+        }
     }
 
     public static void check(final Context ctx, final double lat, final double lon,

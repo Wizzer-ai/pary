@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-25.24';
+  const WEB_BUILD = '2026-12-25.25';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -298,6 +298,7 @@
   // а админ-панель собирает снимки всех устройств.
   const GEO_KEY = 'pary.geo.v1';
   const POS_KEY = 'pary.lastpos.v1';
+  const SHARE_KEY = 'pary.geo.share.v1';
   const EVENTS_KEY = 'pary.events.v1';
   const DEVICE_KEY = 'pary.device.v1';
   const ARRIVAL_KEY = 'pary.arrival.v1';
@@ -412,7 +413,7 @@
     if (incoming.lat === null && geoConfig.lat !== null && !incoming.updatedAt) return;
     saveGeoConfig(incoming);
     updateGeoUI();
-    refreshGeoPosition(false);
+    maybeRefreshGeo();
     handleGeoArrival();
     syncNativeReminders(true);
     scheduleNetPublish();
@@ -477,31 +478,90 @@
   let geoBusy = false;
   let geoLastRefresh = 0;
   let geoPermState = 'unknown';
+  let geoLastError = null;
+  let geoLastTryAt = 0;
+  let geoManualPending = false;
+  let geoNativeTimer = null;
+
+  function geoShareEnabled() {
+    try { return localStorage.getItem(SHARE_KEY) !== '0'; } catch (e) { return true; }
+  }
+  let geoShare = geoShareEnabled();
+  function setGeoShare(on) {
+    geoShare = !!on;
+    try { localStorage.setItem(SHARE_KEY, geoShare ? '1' : '0'); } catch (e) {}
+    const cb = $('geoShareToggle');
+    if (cb) cb.checked = geoShare;
+    updateGeoUI();
+    scheduleNetPublish();
+  }
+  // Разрешение на геолокацию: в APK спрашиваем у Android (getStatus), в браузере — у Permissions API.
+  function geoNativeGranted() {
+    if (!window.ParyNative || typeof window.ParyNative.getStatus !== 'function') return null;
+    const st = geoNativeStatus();
+    if (st && st.location !== undefined) return st.location === true;
+    return null;
+  }
+  function geoEffectiveState() {
+    const n = geoNativeGranted();
+    if (n !== null) return n ? 'granted' : (geoPermState === 'denied' ? 'denied' : 'prompt');
+    return geoPermState;
+  }
+  function geoTrackingAllowed() {
+    const n = geoNativeGranted();
+    if (n !== null) return n;
+    if (geoPermState === 'granted') return true;
+    // Без Permissions API состояние неизвестно — пробуем определить точку
+    // (браузер сам решит, можно ли её выдать). С Permissions API ждём его ответа.
+    const hasPermApi = typeof navigator !== 'undefined' && !!navigator.permissions
+      && typeof navigator.permissions.query === 'function';
+    return geoPermState === 'unknown' && !hasPermApi;
+  }
+  function geoErrorCode(err) {
+    if (!err) return 'unavailable';
+    if (typeof err === 'string') return err;
+    if (err.code === 1) return 'permission';
+    if (err.code === 2) return 'unavailable';
+    if (err.code === 3) return 'timeout';
+    return 'unavailable';
+  }
+  function geoErrorText(code) {
+    if (code === 'permission') return 'нет разрешения на геолокацию';
+    if (code === 'timeout') return 'истекло время ожидания';
+    if (code === 'unavailable') return 'геолокация недоступна';
+    return 'не удалось определить местоположение';
+  }
   function updateGeoUI() {
     const statusEl = $('geoStatusText');
     const infoEl = $('geoInfoText');
     const btn = $('geoAllowBtn');
     if (!statusEl || !infoEl) return;
     const hasGeo = typeof navigator !== 'undefined' && !!navigator.geolocation;
-    if (!geoConfigured()) {
-      statusEl.textContent = hasGeo
-        ? 'Геолокация: пока не нужна — координаты университета ещё не заданы.'
-        : 'Геолокация не поддерживается этим устройством.';
-      infoEl.textContent = '';
-      if (btn) btn.hidden = true;
-      return;
-    }
-    if (btn) btn.hidden = !hasGeo || geoPermState === 'granted';
+    const nativeBridge = !!(window.ParyNative && typeof window.ParyNative.requestLocation === 'function');
+    const supported = hasGeo || nativeBridge;
+    const state = geoEffectiveState();
+    if (btn) btn.hidden = !supported || state === 'granted';
     let permText = 'не запрашивалась';
-    if (geoPermState === 'granted') permText = 'разрешена ✅';
-    else if (geoPermState === 'denied') permText = 'запрещена ❌';
-    statusEl.textContent = `Геолокация: ${hasGeo ? permText : 'не поддерживается'}. Напоминания о парах приходят только в радиусе ${geoConfig.radius} м от университета.`;
+    if (state === 'granted') permText = 'разрешена ✅';
+    else if (state === 'denied') permText = 'запрещена ❌';
+    else if (state === 'prompt') permText = 'не разрешена';
+    if (!supported) permText = 'не поддерживается';
+    const zoneText = geoConfigured()
+      ? ` Напоминания о парах приходят только в радиусе ${geoConfig.radius} м от университета.`
+      : ' Координаты университета ещё не заданы — напоминания приходят без проверки места.';
+    statusEl.textContent = `Геолокация: ${permText}.${zoneText}`;
+    const shareNote = geoShare ? ' Точка передаётся на общую карту.' : ' Передача точки на общую карту выключена.';
     if (lastPos) {
       const d = geoDistance();
       const distText = d === null ? '' : `Вы примерно в ${d >= 1000 ? (d / 1000).toFixed(1).replace('.', ',') + ' км' : d + ' м'} от университета — `;
       const inside = d !== null && d <= geoConfig.radius;
       const ageMin = Math.max(0, Math.round((Date.now() - lastPos.at) / 60000));
-      infoEl.textContent = `${distText}${inside ? 'напоминания разрешены ✅' : 'напоминания придут, когда подойдёте ближе'}. Точка ${ageMin ? ageMin + ' мин назад' : 'только что'}.`;
+      const placeText = geoConfigured()
+        ? `${inside ? 'напоминания разрешены ✅' : 'напоминания придут, когда подойдёте ближе'}. `
+        : '';
+      infoEl.textContent = `${distText}${placeText}Точка ${ageMin ? ageMin + ' мин назад' : 'только что'}.${shareNote}`;
+    } else if (geoLastError && state !== 'denied') {
+      infoEl.textContent = `Не удалось определить местоположение (${geoLastError.text}). Проверьте, что геолокация включена в системе, и нажмите «Проверить, где я».`;
     } else {
       infoEl.textContent = 'Нажмите «Проверить, где я», чтобы определить местоположение.';
     }
@@ -512,51 +572,105 @@
       navigator.permissions.query({ name: 'geolocation' }).then((res) => {
         geoPermState = res && res.state ? res.state : 'unknown';
         updateGeoUI();
+        maybeRefreshGeo();
         if (res && typeof res.addEventListener === 'function') {
-          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); });
+          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); maybeRefreshGeo(); });
         }
       }).catch(() => {});
     } catch (e) {}
   }
+  function maybeRefreshGeo() {
+    if (!geoTrackingAllowed()) return;
+    refreshGeoPosition(false);
+  }
+  function applyGeoPosition(lat, lon, acc, at, manual) {
+    const la = Number(lat), lo = Number(lon);
+    if (!Number.isFinite(la) || !Number.isFinite(lo) || la < -90 || la > 90 || lo < -180 || lo > 180
+      || (Math.abs(la) < 1e-9 && Math.abs(lo) < 1e-9)) {
+      return false;
+    }
+    geoBusy = false;
+    geoLastError = null;
+    const wasManual = manual === true || geoManualPending;
+    geoManualPending = false;
+    lastPos = { lat: la, lon: lo, at: Number(at) || Date.now(), acc: Math.round(Number(acc) || 0) };
+    geoPermState = 'granted';
+    try { localStorage.setItem(POS_KEY, JSON.stringify(lastPos)); } catch (e) {}
+    handleGeoArrival();
+    updateGeoUI();
+    scheduleNetPublish();
+    if (wasManual) {
+      const d = geoDistance();
+      const inside = d !== null && d <= geoConfig.radius;
+      if (geoConfigured() && d !== null) {
+        logEvent('geo_check', `Проверил геолокацию: ${d} м от университета (${inside ? 'рядом' : 'далеко'})`);
+        showToast(inside ? `Вы рядом с университетом (${d} м) ✅` : `Вы в ${d} м от университета — напоминания придут ближе`);
+      } else {
+        showToast('Местоположение определено');
+      }
+    }
+    return true;
+  }
+  function applyGeoError(err, manual) {
+    geoBusy = false;
+    const code = geoErrorCode(err);
+    geoLastError = { code, text: geoErrorText(code), at: Date.now() };
+    const wasManual = manual === true || geoManualPending;
+    geoManualPending = false;
+    if (code === 'permission' && geoNativeGranted() !== true) geoPermState = 'denied';
+    updateGeoUI();
+    scheduleNetPublish();
+    if (wasManual) showToast(code === 'permission' ? 'Разрешите доступ к геолокации в настройках' : 'Не удалось определить местоположение');
+  }
   function refreshGeoPosition(manual) {
     if (geoBusy) return;
-    const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
-    if (!geo) { if (manual) showToast('Геолокация не поддерживается'); updateGeoUI(); return; }
     const now = Date.now();
     if (!manual && now - geoLastRefresh < 60000) return;
+    // В APK координаты берём через нативный мост (LocationManager): он работает,
+    // даже если WebView не отдаёт геолокацию (например, без сервисов Google).
+    const nativeLoc = !!(window.ParyNative && typeof window.ParyNative.requestLocation === 'function');
+    const geo = typeof navigator !== 'undefined' ? navigator.geolocation : null;
+    if (!nativeLoc && !geo) {
+      if (manual) showToast('Геолокация не поддерживается');
+      updateGeoUI();
+      return;
+    }
     geoLastRefresh = now;
+    geoLastTryAt = now;
+    geoManualPending = !!manual;
     geoBusy = true;
+    if (nativeLoc) {
+      try {
+        window.ParyNative.requestLocation();
+      } catch (e) { applyGeoError('unavailable', manual); return; }
+      if (geoNativeTimer) clearTimeout(geoNativeTimer);
+      geoNativeTimer = setTimeout(() => {
+        geoNativeTimer = null;
+        if (geoBusy) applyGeoError('timeout', manual);
+      }, 25000);
+      return;
+    }
     try {
       geo.getCurrentPosition((pos) => {
-        geoBusy = false;
         const c = pos && pos.coords;
-        if (!c) return;
-        lastPos = { lat: Number(c.latitude), lon: Number(c.longitude), at: Date.now(), acc: Math.round(Number(c.accuracy) || 0) };
-        geoPermState = 'granted';
-        try { localStorage.setItem(POS_KEY, JSON.stringify(lastPos)); } catch (e) {}
-        handleGeoArrival();
-        updateGeoUI();
-        scheduleNetPublish();
-        if (manual) {
-          const d = geoDistance();
-          const inside = d !== null && d <= geoConfig.radius;
-          if (geoConfigured() && d !== null) {
-            logEvent('geo_check', `Проверил геолокацию: ${d} м от университета (${inside ? 'рядом' : 'далеко'})`);
-            showToast(inside ? `Вы рядом с университетом (${d} м) ✅` : `Вы в ${d} м от университета — напоминания придут ближе`);
-          } else {
-            showToast('Местоположение определено');
-          }
+        if (!c || !applyGeoPosition(c.latitude, c.longitude, c.accuracy, Date.now(), manual)) {
+          applyGeoError('unavailable', manual);
         }
       }, (err) => {
-        geoBusy = false;
-        if (err && err.code === 1) geoPermState = 'denied';
-        updateGeoUI();
-        if (manual) showToast(err && err.code === 1 ? 'Разрешите доступ к геолокации в настройках' : 'Не удалось определить местоположение');
-      }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 });
-    } catch (e) { geoBusy = false; }
+        applyGeoError(err || 'unavailable', manual);
+      }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 });
+    } catch (e) { applyGeoError('unavailable', manual); }
   }
   function setupGeo() {
     refreshGeoPermission();
+    const shareToggle = $('geoShareToggle');
+    if (shareToggle) {
+      shareToggle.checked = geoShare;
+      shareToggle.addEventListener('change', () => {
+        setGeoShare(!!shareToggle.checked);
+        if (geoShare) maybeRefreshGeo();
+      });
+    }
     updateGeoUI();
     const allow = $('geoAllowBtn');
     if (allow) allow.addEventListener('click', () => {
@@ -567,10 +681,11 @@
           geoLastRefresh = 0;
           if (window.ParyNative && typeof window.ParyNative.getStatus === 'function') updateNativeStatus();
           refreshGeoPermission();
-          if (geoConfigured()) refreshGeoPosition(false);
+          maybeRefreshGeo();
         }, 2500);
         return;
       }
+      geoLastRefresh = 0;
       refreshGeoPosition(true);
     });
     const askAllow = $('geoAskAllowBtn');
@@ -592,8 +707,18 @@
     const askLater = $('geoAskLaterBtn');
     if (askLater) askLater.addEventListener('click', () => closeDialog($('geoAskDialog')));
     const check = $('geoCheckBtn');
-    if (check) check.addEventListener('click', () => refreshGeoPosition(true));
-    if (geoConfigured()) refreshGeoPosition(false);
+    if (check) check.addEventListener('click', () => {
+      // В APK без разрешения сначала показываем системный запрос, а не сразу ошибку.
+      if (window.ParyNative && geoNativeGranted() === false && typeof window.ParyNative.requestLocationPermission === 'function') {
+        try { window.ParyNative.requestLocationPermission(); } catch (e) {}
+        return;
+      }
+      geoLastRefresh = 0;
+      refreshGeoPosition(true);
+    });
+    // Геолокация нужна и для напоминаний, и для карты: определяем точку сразу,
+    // как только разрешение уже выдано (не дожидаясь настроенной геозоны).
+    maybeRefreshGeo();
   }
 
   // ---------------- Запрос геолокации при входе ----------------
@@ -659,13 +784,19 @@
   function buildNetSnapshot() {
     const now = Date.now();
     const dist = geoDistance();
+    const permState = geoEffectiveState();
     const geo = {
       enabled: !!geoConfig.enabled,
+      share: !!geoShare,
       lat: geoConfig.lat,
       lon: geoConfig.lon,
-      radius: geoConfig.radius
+      radius: geoConfig.radius,
+      perm: permState,
+      permGranted: permState === 'granted',
+      lastTryAt: geoLastTryAt || 0
     };
-    if (lastPos) {
+    if (geoLastError) geo.lastError = { code: geoLastError.code, text: geoLastError.text, at: geoLastError.at };
+    if (lastPos && geoShare) {
       geo.lastLat = lastPos.lat;
       geo.lastLon = lastPos.lon;
       geo.lastAt = lastPos.at;
@@ -3744,11 +3875,20 @@
   window.__parySyncNative = (immediate) => syncNativeReminders(immediate !== false);
   window.__paryUpdateNativeStatus = updateNativeStatus;
   // Вызывается из Android при возврате в приложение (после выдачи разрешений).
+  // Нативный мост присылает координаты из LocationManager (надёжнее, чем геолокация WebView).
+  window.__paryOnNativeLocation = (lat, lon, acc, at) => {
+    if (geoNativeTimer) { clearTimeout(geoNativeTimer); geoNativeTimer = null; }
+    if (!applyGeoPosition(lat, lon, acc, at, false)) applyGeoError('unavailable', false);
+  };
+  window.__paryOnNativeLocationError = (code) => {
+    if (geoNativeTimer) { clearTimeout(geoNativeTimer); geoNativeTimer = null; }
+    applyGeoError(code || 'unavailable', false);
+  };
   window.__paryOnNativeResume = () => {
     updateNativeStatus();
     refreshGeoPermission();
     geoLastRefresh = 0;
-    if (geoConfigured()) refreshGeoPosition(false);
+    maybeRefreshGeo();
     // После выдачи разрешений пересобираем план: будильник прибытия в фоне
     // сразу подхватывает геозону и новую фоновую геолокацию.
     syncNativeReminders(true);
@@ -3790,7 +3930,7 @@
   function checkReminders() {
     const n = state.notifications;
     if (!n || !n.enabled) return;
-    if (geoConfigured()) refreshGeoPosition(false);
+    maybeRefreshGeo();
     const geoOk = geoAllowsReminder();
     const now = new Date();
     const today = toISODate(now);
@@ -4236,11 +4376,11 @@
     // Пока приложение открыто, обновляем точку для карты администратора
     // (геолокация не чаще раза в ~1,5 минуты и только при видимой странице).
     setInterval(() => {
-      if (document.visibilityState === 'visible' && geoConfigured()) refreshGeoPosition(false);
+      if (document.visibilityState === 'visible') maybeRefreshGeo();
     }, 90000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        if (geoConfigured()) refreshGeoPosition(false);
+        maybeRefreshGeo();
         checkReminders();
         updatePermissionUI();
         updateNativeStatus();
