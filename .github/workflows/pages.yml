@@ -122,6 +122,25 @@ jobs:
                   print('APK version info: не удалось получить последнюю сборку:', e)
           if info is None:
               info = {'versionCode': 0, 'versionName': '', 'url': apk_url, 'publishedAt': ''}
+          # Зеркало APK на jsDelivr (ветка apk-store, файл pary.apk): нужно старым APK
+          # до 1.0.6, которые не умеют скачивать обновление внутри приложения, — кнопка
+          # открывает браузер на прямой файл, без страницы GitHub и без аккаунта.
+          try:
+              api_ref = f'https://api.github.com/repos/{repo}/git/ref/heads/apk-store'
+              req_ref = urllib.request.Request(api_ref, headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Accept': 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'User-Agent': 'pary-pages',
+              })
+              with urllib.request.urlopen(req_ref, timeout=20) as r:
+                  mirror_sha = (json.load(r).get('object') or {}).get('sha') or ''
+              if mirror_sha:
+                  info['mirrorUrl'] = f'https://cdn.jsdelivr.net/gh/{repo}@{mirror_sha}/pary.apk'
+              else:
+                  print('APK mirror info: ветка apk-store пуста')
+          except Exception as e:
+              print('APK mirror info: не удалось получить ветку apk-store:', e)
           path = pathlib.Path('_site/apk/version.json')
           path.parent.mkdir(parents=True, exist_ok=True)
           path.write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

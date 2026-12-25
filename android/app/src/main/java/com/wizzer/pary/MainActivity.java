@@ -134,7 +134,11 @@ public class MainActivity extends Activity {
         String scheme = uri.getScheme();
         if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
             String host = uri.getHost();
-            if ("wizzer-ai.github.io".equalsIgnoreCase(host)) {
+            String path = uri.getPath();
+            // APK-файл (в т.ч. apk/pary.apk на своём сайте) отдаём браузеру/системному
+            // загрузчику: WebView без DownloadListener сам скачать его не может.
+            boolean isApk = path != null && path.toLowerCase(java.util.Locale.ROOT).endsWith(".apk");
+            if ("wizzer-ai.github.io".equalsIgnoreCase(host) && !isApk) {
                 return false;
             }
             try {

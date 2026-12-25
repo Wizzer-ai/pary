@@ -54,17 +54,42 @@ jobs:
       - name: Prepare APK
         run: cp android/app/build/outputs/apk/release/app-release.apk pary.apk
 
+      - name: Publish APK mirror
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          tmp="$(mktemp -d)"
+          cp pary.apk "$tmp/pary.apk"
+          cd "$tmp"
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pary.apk
+          git commit -q -m "APK ${GITHUB_RUN_NUMBER}"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/apk-store
+          mirror_sha="$(git rev-parse HEAD)"
+          echo "$mirror_sha" > "$GITHUB_WORKSPACE/.apk-mirror-sha"
+          echo "APK mirror (apk-store): $mirror_sha"
+
       - name: Prepare update info
         run: |
           python3 - <<'PY'
           import datetime, json, os, pathlib
           n = int(os.environ.get('GITHUB_RUN_NUMBER', '0') or 0)
+          repo = os.environ.get('GITHUB_REPOSITORY', 'Wizzer-ai/pary')
           info = {
               'versionCode': n,
               'versionName': '1.0.' + str(n),
               'url': 'https://wizzer-ai.github.io/pary/apk/pary.apk',
               'publishedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
           }
+          mirror_file = pathlib.Path('.apk-mirror-sha')
+          if mirror_file.exists():
+              mirror_sha = mirror_file.read_text(encoding='utf-8').strip()
+              if mirror_sha:
+                  # Зеркало на jsDelivr: прямая раздача APK без GitHub-страницы и аккаунта.
+                  info['mirrorUrl'] = f'https://cdn.jsdelivr.net/gh/{repo}@{mirror_sha}/pary.apk'
           pathlib.Path('apk').mkdir(exist_ok=True)
           pathlib.Path('apk/version.json').write_text(json.dumps(info, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
           print('version info:', info)

@@ -3481,25 +3481,65 @@
         info.textContent = parts.join(' ');
       }
     }
+    const manualLink = $('nativeManualApkLink');
+    if (manualLink) {
+      try { manualLink.href = oldApkExternalUrl(); } catch (e) {}
+    }
   }
 
+  // Зеркало APK на jsDelivr (ветка apk-store, файл pary.apk): внешний домен,
+  // прямая загрузка файла без страницы GitHub и без аккаунта. Нужно только старым
+  // APK до 1.0.6, которые ещё не умеют обновляться внутри приложения.
   const FALLBACK_APK_URL = 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk';
+  const MIRROR_APK_URL_RE = /^https:\/\/cdn\.jsdelivr\.net\/gh\/Wizzer-ai\/pary@[0-9a-f]{7,40}\/pary\.apk$/;
+
+  function hasNativeUpdater() {
+    return !!(window.ParyNative && typeof window.ParyNative.installUpdate === 'function');
+  }
+
+  function mirrorApkUrl() {
+    const raw = appUpdateInfo && appUpdateInfo.mirrorUrl ? String(appUpdateInfo.mirrorUrl) : '';
+    return MIRROR_APK_URL_RE.test(raw) ? raw : '';
+  }
+
+  function oldApkExternalUrl() {
+    return mirrorApkUrl() || FALLBACK_APK_URL;
+  }
+
+  // Одноразовое обновление старого APK: в нём нет нативного загрузчика, поэтому
+  // скачать APK можно только через браузер. Показываем понятное объяснение, а не
+  // молчаливый переход на GitHub.
+  function openOldUpdateDialog() {
+    const dlg = $('oldUpdateDialog');
+    if (!dlg) {
+      window.location.href = oldApkExternalUrl();
+      return;
+    }
+    const ver = appUpdateInfo && appUpdateInfo.versionName ? String(appUpdateInfo.versionName) : '';
+    const btn = $('oldUpdateDownloadBtn');
+    if (btn) btn.textContent = ver ? '⬇️ Скачать ' + ver : '⬇️ Скачать обновление';
+    openDialog(dlg);
+  }
+
+  function startOldApkExternalDownload() {
+    closeDialog($('oldUpdateDialog'));
+    window.location.href = oldApkExternalUrl();
+  }
 
   function startAppUpdate() {
     const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : '';
-    // Нативный установщик (APK 1.0.6+) сам скачивает APK: новые версии — с сайта,
-    // старые 1.0.6–1.0.9 — из релиза GitHub (тоже без аккаунта).
-    if (window.ParyNative && typeof window.ParyNative.installUpdate === 'function') {
+    // Нативный установщик (APK 1.0.6+) сам скачивает APK внутри приложения: новые
+    // версии — с сайта, старые 1.0.6–1.0.9 — из релиза GitHub (тоже без аккаунта).
+    if (hasNativeUpdater()) {
       try {
         window.ParyNative.installUpdate(rawUrl);
         return;
       } catch (e) {}
     }
-    // Старый APK без нативного установщика (до 1.0.6): уводим во внешний браузер
-    // по внешней ссылке GitHub. Ссылку на свой домен старый WebView пытается открыть
-    // внутри себя, а скачивать APK не умеет — кнопка выглядела бы «мёртвой».
-    // GitHub отдаёт файл без входа в аккаунт.
-    window.location.href = FALLBACK_APK_URL;
+    // Старый APK до 1.0.6: встроенного обновления нет, сначала объясняем и только
+    // потом открываем браузер на прямой файл зеркала (внешний домен нужен, потому
+    // что старый WebView ссылку на свой домен открывает внутри себя и не скачивает).
+    openOldUpdateDialog();
   }
 
   function skipAppUpdate() {
@@ -3632,6 +3672,7 @@
             versionCode: Number(data.versionCode) || 0,
             versionName: String(data.versionName || ''),
             url: String(data.url || ''),
+            mirrorUrl: String(data.mirrorUrl || ''),
             publishedAt: String(data.publishedAt || '')
           };
           appUpdateCheckedAt = now;
@@ -3658,6 +3699,16 @@
     if (updateLaterBtn) updateLaterBtn.addEventListener('click', skipAppUpdate);
     const nativeUpdateBtn = $('nativeUpdateBtn');
     if (nativeUpdateBtn) nativeUpdateBtn.addEventListener('click', startAppUpdate);
+    const manualLink = $('nativeManualApkLink');
+    if (manualLink) manualLink.addEventListener('click', (e) => {
+      if (hasNativeUpdater()) return; // обычная ссылка откроется в браузере
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      openOldUpdateDialog();
+    });
+    const oldDlBtn = $('oldUpdateDownloadBtn');
+    if (oldDlBtn) oldDlBtn.addEventListener('click', startOldApkExternalDownload);
+    const oldLaterBtn = $('oldUpdateLaterBtn');
+    if (oldLaterBtn) oldLaterBtn.addEventListener('click', () => closeDialog($('oldUpdateDialog')));
     const testBtn = $('nativeTestBtn');
     if (testBtn) testBtn.addEventListener('click', () => {
       try {
@@ -3721,6 +3772,7 @@
       versionCode: Number(info.versionCode) || 0,
       versionName: String(info.versionName || ''),
       url: String(info.url || ''),
+      mirrorUrl: String(info.mirrorUrl || ''),
       publishedAt: String(info.publishedAt || '')
     } : null;
     renderAppUpdate();

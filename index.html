@@ -493,6 +493,22 @@
     </div>
   </dialog>
 
+  <!-- ================= ДИАЛОГ: ОДНОРАЗОВОЕ ОБНОВЛЕНИЕ СТАРОГО APK ================= -->
+  <dialog id="oldUpdateDialog" class="sheet" aria-labelledby="oldUpdateTitle">
+    <div class="sheet-head">
+      <h2 id="oldUpdateTitle">🔄 Обновление приложения</h2>
+    </div>
+    <div class="sheet-body">
+      <p>У вас установлена старая версия приложения. В ней ещё нет встроенного обновления, поэтому она не может скачать новую версию сама.</p>
+      <p>Один раз скачайте свежий APK в браузере и установите поверх — расписание, долги и настройки сохранятся. После этого обновления будут проходить прямо в приложении: кнопка «Обновить» скачает файл сама, а Android попросит только подтвердить установку.</p>
+      <p class="muted small">Аккаунт GitHub не нужен — файл отдаётся напрямую с зеркала. Если кнопка не открывает браузер, зайдите с телефона на <b>wizzer-ai.github.io/pary/apk/</b>.</p>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-primary btn-block" id="oldUpdateDownloadBtn">⬇️ Скачать обновление</button>
+      <button type="button" class="btn btn-outline btn-block" id="oldUpdateLaterBtn">Позже</button>
+    </div>
+  </dialog>
+
   <!-- ================= ДИАЛОГ: НАСТРОЙКИ ================= -->
   <dialog id="settingsDialog" class="sheet sheet-wide">
     <div class="sheet-head">
@@ -621,7 +637,7 @@
         <div class="native-update-box" id="nativeUpdateBox" hidden>
           <p class="muted small" id="nativeUpdateText"></p>
           <button type="button" class="btn btn-primary btn-block" id="nativeUpdateBtn">⬆️ Обновить приложение</button>
-          <a class="btn btn-outline btn-block" id="nativeManualApkLink" href="https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk" rel="noopener">📥 Скачать APK вручную</a>
+          <a class="btn btn-outline btn-block" id="nativeManualApkLink" href="https://cdn.jsdelivr.net/gh/Wizzer-ai/pary@apk-store/pary.apk" rel="noopener">📥 Скачать APK вручную</a>
           <p class="muted small">Если кнопка «Обновить» не срабатывает, нажмите «Скачать APK вручную» — откроется браузер, скачайте файл и установите поверх старой версии. Аккаунт GitHub не нужен.</p>
         </div>
         <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
