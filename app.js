@@ -4081,6 +4081,11 @@
     // проверка напоминаний
     checkReminders();
     setInterval(checkReminders, 15000);
+    // Пока приложение открыто, обновляем точку для карты администратора
+    // (геолокация не чаще раза в ~1,5 минуты и только при видимой странице).
+    setInterval(() => {
+      if (document.visibilityState === 'visible' && geoConfigured()) refreshGeoPosition(false);
+    }, 90000);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         if (geoConfigured()) refreshGeoPosition(false);

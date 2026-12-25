@@ -8,6 +8,7 @@
   <title>Пары — админ-панель</title>
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="admin.css">
 </head>
 <body class="admin-body">
@@ -46,6 +47,7 @@
       <button type="button" class="admin-tab" data-atab="groups">Группы</button>
       <button type="button" class="admin-tab" data-atab="activity">Действия</button>
       <button type="button" class="admin-tab" data-atab="geo">Геозона</button>
+      <button type="button" class="admin-tab" data-atab="map">🗺️ Карта</button>
       <button type="button" class="admin-tab" data-atab="news">📢 Рассылки</button>
     </nav>
 
@@ -139,8 +141,47 @@
           <p class="muted small"><a id="geoMapLink" href="#" target="_blank" rel="noopener" hidden>Открыть точку на карте</a></p>
         </section>
         <section class="admin-card">
-          <h2>Где сейчас устройства</h2>
+          <div class="admin-group-title">
+            <h2>Где сейчас устройства</h2>
+            <button type="button" class="btn btn-outline btn-sm" id="openMapBtn">🗺️ Карта Алмалыка</button>
+          </div>
           <div id="geoDevices" class="admin-list"></div>
+        </section>
+      </section>
+
+      <!-- Карта Алмалыка: только в админ-панели -->
+      <section class="admin-panel" data-apanel="map" hidden>
+        <section class="admin-card admin-map-card">
+          <div class="admin-update-head">
+            <div>
+              <h2>Карта Алмалыка <span class="muted small">· Ташкентская область</span></h2>
+              <p class="muted small" style="margin:4px 0 0">Видно только администратору. На карте — устройства, у которых включены геоданные и уже определена точка (последняя известная). Нажмите на метку, чтобы увидеть имя, группу, расстояние до университета и время точки.</p>
+            </div>
+            <span class="admin-badge" id="mapEnabledBadge">Геоданные включены: 0</span>
+          </div>
+          <div class="admin-map-toolbar">
+            <button type="button" class="btn btn-primary btn-sm" id="mapAllBtn">📍 Показать всех</button>
+            <button type="button" class="btn btn-outline btn-sm" id="mapAlmalykBtn">🏙️ Центр: Алмалык</button>
+          </div>
+          <div class="admin-map-wrap">
+            <div id="geoMap" class="admin-map" role="region" aria-label="Карта Алмалыка с устройствами студентов"></div>
+            <div id="mapFallback" class="admin-map-fallback" hidden>
+              <strong>Карта не загрузилась</strong>
+              <span>Не удалось подключить библиотеку карты. Координаты всех устройств с включёнными геоданными — в списке ниже.</span>
+            </div>
+          </div>
+          <div class="admin-map-legend">
+            <span><i class="admin-map-dot is-inside"></i> рядом с университетом</span>
+            <span><i class="admin-map-dot is-outside"></i> далеко от университета</span>
+            <span><i class="admin-map-dot is-stale"></i> точка устарела / не в сети</span>
+            <span><i class="admin-map-dot is-uni"></i> университет и радиус геозоны</span>
+          </div>
+          <p class="muted small" id="mapStatus" role="status"></p>
+        </section>
+        <section class="admin-card">
+          <h2>Кто на карте <span class="muted small" id="mapDevicesCount"></span></h2>
+          <p class="muted small" style="margin:0">Список устройств с включёнными геоданными. Если точка ещё не определена, устройство появится здесь, но не на карте.</p>
+          <div id="mapDevicesList" class="admin-list"></div>
         </section>
       </section>
 
@@ -190,6 +231,7 @@
 
   <script src="admin-config.js" defer></script>
   <script src="net.js" defer></script>
+  <script src="vendor/leaflet/leaflet.js" defer></script>
   <script src="admin.js" defer></script>
 </body>
 </html>

@@ -75,11 +75,21 @@
   const ADMIN_NEWS_KEY = 'pary.admin.news.v1';
   const ADMIN_UPDATE_KEY = 'pary.admin.update.v1';
   const DEFAULT_APK_URL = 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk';
+  // Карта Алмалыка (Ташкентская область): центр города и допустимый возраст точки.
+  const ALMALYK_CENTER = { lat: 40.8447, lon: 69.5983, zoom: 13 };
+  const MAP_STALE_MS = 30 * 60 * 1000;
   let news = [];
   let updateInfo = null;
   let updateInfoCheckedAt = 0;
   let updateInfoLoading = false;
   let lastUpdateRequest = null;
+  let leafletMap = null;
+  let mapOverlayLayer = null;
+  let mapDevicesLayer = null;
+  let mapMarkersById = new Map();
+  let mapRenderKey = '';
+  let mapTileLoaded = false;
+  let mapTileFailed = false;
 
   function loadGeo() {
     const lib = netLib();
@@ -611,6 +621,359 @@
     }).join('');
   }
 
+  // ---------------- Карта Алмалыка: только в админ-панели ----------------
+  // На карте показываются устройства, у которых включены геоданные и уже есть
+  // последняя известная точка (geo.lastLat / geo.lastLon из снимка устройства).
+  // В основном приложении этой карты нет — координаты видны только админу.
+  function readGeoPoint(g) {
+    if (!g || typeof g !== 'object') return null;
+    const rawLat = g.lastLat, rawLon = g.lastLon;
+    if (rawLat === null || rawLat === undefined || rawLat === '' || rawLon === null || rawLon === undefined || rawLon === '') return null;
+    const lat = Number(rawLat), lon = Number(rawLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    if (Math.abs(lat) < 1e-9 && Math.abs(lon) < 1e-9) return null;
+    return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
+  }
+  function geoMapDevices(summary, now) {
+    const ts = Number(now) || Date.now();
+    const devices = summary && Array.isArray(summary.devices) ? summary.devices : [];
+    const lib = netLib();
+    const hasGeoZone = geo.lat !== null && geo.lat !== undefined && geo.lon !== null && geo.lon !== undefined;
+    const out = [];
+    devices.forEach((p) => {
+      if (!p || typeof p !== 'object') return;
+      const g = p.geo && typeof p.geo === 'object' ? p.geo : null;
+      // Показываем только тех, у кого геоданные включены (g.enabled !== false).
+      if (!g || g.enabled === false) return;
+      const pt = readGeoPoint(g);
+      const lastAt = Number(g.lastAt) || 0;
+      let distance = null;
+      if (pt) {
+        if (hasGeoZone && lib && typeof lib.distanceMeters === 'function') {
+          distance = lib.distanceMeters(pt.lat, pt.lon, geo.lat, geo.lon);
+        }
+        if (distance === null && g.distance !== null && g.distance !== undefined && Number.isFinite(Number(g.distance))) {
+          distance = Math.round(Number(g.distance));
+        }
+      }
+      let inside = null;
+      if (pt) {
+        if (distance !== null && hasGeoZone) inside = distance <= (Number(geo.radius) || 300);
+        else if (typeof g.inside === 'boolean') inside = g.inside;
+      }
+      const stale = !p.online || !lastAt || ts - lastAt > MAP_STALE_MS;
+      out.push({
+        deviceId: String(p.deviceId || ''),
+        name: String(p.name || '').trim(),
+        group: String(p.group || '').trim(),
+        platform: p.platform === 'android' ? 'android' : 'web',
+        online: !!p.online,
+        updatedAt: Number(p.updatedAt) || 0,
+        label: deviceLabel(p),
+        hasPoint: !!pt,
+        lat: pt ? pt.lat : null,
+        lon: pt ? pt.lon : null,
+        lastAt,
+        distance,
+        inside,
+        stale
+      });
+    });
+    out.sort((a, b) => (Number(b.hasPoint) - Number(a.hasPoint))
+      || (Number(b.online) - Number(a.online))
+      || a.label.localeCompare(b.label, 'ru'));
+    return out;
+  }
+  function geoMapStats(summary, now) {
+    const devices = summary && Array.isArray(summary.devices) ? summary.devices : [];
+    const enabled = geoMapDevices(summary, now);
+    const onMap = enabled.filter((d) => d.hasPoint).length;
+    return {
+      total: devices.length,
+      enabled: enabled.length,
+      onMap,
+      noPoint: enabled.length - onMap,
+      disabled: devices.length - enabled.length
+    };
+  }
+  function geoMapRenderKey(devices) {
+    return JSON.stringify([
+      !!geo.enabled, geo.lat, geo.lon, geo.radius,
+      devices.filter((d) => d.hasPoint).map((d) => [d.deviceId, d.lat, d.lon, d.label, d.name, d.group, d.inside, d.stale])
+    ]);
+  }
+  function mapPopupHtml(d, ts) {
+    const rows = [];
+    rows.push('<strong>' + esc(d.name || 'Без имени') + '</strong>');
+    if (d.group) rows.push('<div>' + esc(d.group) + '</div>');
+    rows.push('<div>' + (d.online ? '● онлайн' : '○ ' + esc(fmtAgo(d.updatedAt, ts))) + '</div>');
+    let geoText;
+    if (d.inside === true) geoText = 'Рядом с университетом';
+    else if (d.inside === false) geoText = 'Далеко от университета';
+    else geoText = 'Геозона не настроена';
+    if (d.distance !== null) geoText += ' · ' + fmtDistance(d.distance);
+    rows.push('<div>📍 ' + esc(geoText) + '</div>');
+    rows.push('<div>Точка: ' + esc(d.lastAt ? fmtAgo(d.lastAt, ts) : 'время неизвестно') + '</div>');
+    const lat = encodeURIComponent(d.lat), lon = encodeURIComponent(d.lon);
+    rows.push('<div><a href="https://www.openstreetmap.org/?mlat=' + lat + '&amp;mlon=' + lon + '#map=17/' + lat + '/' + lon + '" target="_blank" rel="noopener">Открыть в OpenStreetMap</a></div>');
+    return '<div class="admin-map-popup">' + rows.join('') + '</div>';
+  }
+  function mapPinIcon(d, L) {
+    const cls = d.stale ? 'is-stale' : (d.inside === true ? 'is-inside' : 'is-outside');
+    const initial = Array.from(d.name || d.group || '?')[0] || '?';
+    return L.divIcon({
+      className: 'admin-map-marker',
+      html: '<span class="admin-map-pin ' + cls + '"><span>' + esc(initial.toUpperCase()) + '</span></span>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      popupAnchor: [0, -14]
+    });
+  }
+  function ensureGeoMap() {
+    if (leafletMap) return true;
+    const el = $('geoMap');
+    const L = window.L;
+    if (!el || !L || typeof L.map !== 'function' || typeof L.tileLayer !== 'function' || typeof L.marker !== 'function') return false;
+    try {
+      leafletMap = L.map(el, {
+        zoomControl: true,
+        attributionControl: true,
+        minZoom: 8,
+        maxZoom: 19,
+        scrollWheelZoom: false
+      });
+      leafletMap.setView([ALMALYK_CENTER.lat, ALMALYK_CENTER.lon], ALMALYK_CENTER.zoom);
+      const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        minZoom: 8,
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+      });
+      // Если подложка OSM не загрузилась (нет интернета), карта остаётся
+      // рабочей: метки, круг геозоны и список устройств видны на сетке.
+      if (typeof tiles.on === 'function') {
+        tiles.on('tileload', () => {
+          const wasFailed = mapTileFailed;
+          mapTileLoaded = true;
+          mapTileFailed = false;
+          if (wasFailed) renderGeoMap(lastSummary || { devices: [] }, Date.now());
+        });
+        tiles.on('tileerror', () => {
+          if (mapTileLoaded || mapTileFailed) return;
+          mapTileFailed = true;
+          const st = $('mapStatus');
+          if (st && !st.textContent.includes('Подложка OpenStreetMap не загрузилась')) {
+            st.textContent = (st.textContent ? st.textContent + ' ' : '') + 'Подложка OpenStreetMap не загрузилась — проверьте интернет; метки и список работают.';
+          }
+        });
+      }
+      tiles.addTo(leafletMap);
+      mapOverlayLayer = L.layerGroup().addTo(leafletMap);
+      mapDevicesLayer = L.layerGroup().addTo(leafletMap);
+      mapMarkersById = new Map();
+      mapRenderKey = '';
+      // Подпись города остаётся видна, даже если интернет-подложка не загрузилась.
+      const city = L.marker([ALMALYK_CENTER.lat, ALMALYK_CENTER.lon], {
+        icon: L.divIcon({ className: 'admin-map-city', iconSize: [8, 8], iconAnchor: [4, 4], html: '' }),
+        interactive: false,
+        zIndexOffset: -50
+      });
+      city.addTo(leafletMap);
+      if (typeof city.bindTooltip === 'function') {
+        city.bindTooltip('Алмалык', { permanent: true, direction: 'top', className: 'admin-map-city-tip', offset: [0, -6] });
+      }
+      return true;
+    } catch (e) {
+      leafletMap = null;
+      mapOverlayLayer = null;
+      mapDevicesLayer = null;
+      mapMarkersById = new Map();
+      mapRenderKey = '';
+      return false;
+    }
+  }
+  function drawGeoMap(devices, ts) {
+    if (!leafletMap || !mapOverlayLayer || !mapDevicesLayer) return false;
+    const L = window.L;
+    if (!L || typeof L.marker !== 'function') return false;
+    mapOverlayLayer.clearLayers();
+    mapDevicesLayer.clearLayers();
+    mapMarkersById = new Map();
+    const hasGeoZone = geo.lat !== null && geo.lat !== undefined && geo.lon !== null && geo.lon !== undefined;
+    if (hasGeoZone && geo.enabled !== false) {
+      if (typeof L.circle === 'function') {
+        L.circle([geo.lat, geo.lon], {
+          radius: Number(geo.radius) || 300,
+          color: '#4f46e5',
+          weight: 2,
+          fillColor: '#4f46e5',
+          fillOpacity: 0.1,
+          interactive: false
+        }).addTo(mapOverlayLayer);
+      }
+      const uni = L.marker([geo.lat, geo.lon], {
+        icon: L.divIcon({
+          className: 'admin-map-uni',
+          iconSize: [30, 30],
+          iconAnchor: [15, 15],
+          html: '<span class="admin-map-uni-pin">🎓</span>'
+        }),
+        zIndexOffset: 200
+      });
+      uni.addTo(mapOverlayLayer);
+      if (typeof uni.bindTooltip === 'function') {
+        uni.bindTooltip('Университет · радиус ' + (Number(geo.radius) || 300) + ' м', { direction: 'top', offset: [0, -12] });
+      }
+    }
+    devices.filter((d) => d.hasPoint).forEach((d) => {
+      const marker = L.marker([d.lat, d.lon], {
+        icon: mapPinIcon(d, L),
+        zIndexOffset: d.online ? 100 : 0
+      });
+      marker.addTo(mapDevicesLayer);
+      if (typeof marker.bindPopup === 'function') marker.bindPopup(mapPopupHtml(d, ts), { maxWidth: 270 });
+      if (typeof marker.bindTooltip === 'function') marker.bindTooltip(esc(d.label), { direction: 'top', offset: [0, -14] });
+      mapMarkersById.set(d.deviceId, marker);
+    });
+    return true;
+  }
+  function renderGeoMap(summary, now) {
+    const ts = Number(now) || Date.now();
+    const devices = geoMapDevices(summary, ts);
+    const stats = geoMapStats(summary, ts);
+    const badge = $('mapEnabledBadge');
+    if (badge) {
+      badge.textContent = 'Геоданные включены: ' + stats.enabled;
+      badge.className = 'admin-badge' + (stats.enabled ? ' green' : '');
+    }
+    const countEl = $('mapDevicesCount');
+    if (countEl) countEl.textContent = devices.length ? '· ' + devices.length : '';
+
+    const panel = document.querySelector ? document.querySelector('[data-apanel="map"]') : null;
+    const visible = !panel || !panel.hidden;
+    let mapReady = !!leafletMap;
+    if (visible) {
+      const ready = ensureGeoMap();
+      const fb = $('mapFallback');
+      const box = $('geoMap');
+      if (fb) fb.hidden = ready;
+      if (box) box.hidden = !ready;
+      mapReady = ready;
+    }
+    if (leafletMap) {
+      const key = geoMapRenderKey(devices);
+      if (key !== mapRenderKey) {
+        drawGeoMap(devices, ts);
+        mapRenderKey = key;
+      }
+      mapReady = true;
+    }
+
+    let outside = 0;
+    if (mapReady && leafletMap && typeof leafletMap.getBounds === 'function') {
+      try {
+        const bounds = leafletMap.getBounds();
+        devices.forEach((d) => {
+          if (d.hasPoint && bounds && typeof bounds.contains === 'function' && !bounds.contains([d.lat, d.lon])) outside++;
+        });
+      } catch (e) {}
+    }
+    const status = $('mapStatus');
+    if (status) {
+      const parts = [];
+      if (!stats.total) {
+        parts.push('Пока нет данных с устройств. Как только студенты откроют приложение с включённой геолокацией, они появятся на карте.');
+      } else {
+        parts.push('На карте: ' + stats.onMap + ' из ' + stats.enabled + ' устройств с включёнными геоданными.');
+        if (stats.noPoint) parts.push('Точка ещё не определена: ' + stats.noPoint + '.');
+        if (stats.disabled) parts.push('Без геоданных: ' + stats.disabled + '.');
+      }
+      if (visible && !mapReady) parts.push('Карта не загрузилась — координаты доступны в списке ниже.');
+      if (visible && mapReady && mapTileFailed) parts.push('Подложка OpenStreetMap не загрузилась — проверьте интернет; метки и список работают.');
+      if (outside) parts.push('Вне видимой области карты: ' + outside + ' — нажмите «Показать всех».');
+      status.textContent = parts.join(' ');
+    }
+
+    const list = $('mapDevicesList');
+    if (!list) return;
+    if (!devices.length) {
+      list.innerHTML = '<p class="admin-empty">' + (stats.total
+        ? 'Среди устройств пока нет тех, у кого включены геоданные. Как только студент включит геолокацию, он появится здесь и на карте.'
+        : 'Пока нет данных с устройств.') + '</p>';
+      return;
+    }
+    list.innerHTML = devices.map((d) => {
+      const badges = [];
+      badges.push(d.online
+        ? '<span class="admin-badge green">● онлайн</span>'
+        : '<span class="admin-badge">○ ' + esc(fmtAgo(d.updatedAt, ts)) + '</span>');
+      if (!d.hasPoint) {
+        badges.push('<span class="admin-badge">точка не определена</span>');
+      } else {
+        if (d.stale) badges.push('<span class="admin-badge">точка устарела</span>');
+        if (d.inside === true) badges.push('<span class="admin-badge green">📍 рядом</span>');
+        else if (d.inside === false) badges.push('<span class="admin-badge warn">📍 далеко</span>');
+        else badges.push('<span class="admin-badge">📍 геоданные вкл.</span>');
+      }
+      const pos = d.hasPoint
+        ? '📍 ' + esc(d.lat.toFixed(5) + ', ' + d.lon.toFixed(5))
+          + (d.distance !== null ? ' · ' + esc(fmtDistance(d.distance)) + ' до университета' : '')
+          + ' · точка ' + esc(d.lastAt ? fmtAgo(d.lastAt, ts) : 'без времени')
+        : 'Геоданные включены, но координаты ещё не определялись. Откройте приложение на устройстве и разрешите геолокацию.';
+      return '<div class="admin-map-device">'
+        + '<div class="admin-group-title"><strong>' + esc(d.label) + '</strong><span class="admin-badges">' + badges.join('') + '</span></div>'
+        + '<p class="muted small" style="margin:0">' + pos + '</p>'
+        + (d.hasPoint
+          ? '<div class="admin-map-device-actions"><button type="button" class="btn btn-outline btn-sm" data-map-focus="' + esc(d.deviceId) + '">Показать на карте</button></div>'
+          : '')
+        + '</div>';
+    }).join('');
+  }
+  function fitMapToDevices(animate) {
+    if (!leafletMap && !ensureGeoMap()) return false;
+    const pts = [];
+    if (geo.lat !== null && geo.lat !== undefined && geo.lon !== null && geo.lon !== undefined) pts.push([geo.lat, geo.lon]);
+    geoMapDevices(lastSummary, Date.now()).forEach((d) => { if (d.hasPoint) pts.push([d.lat, d.lon]); });
+    if (!pts.length) {
+      leafletMap.setView([ALMALYK_CENTER.lat, ALMALYK_CENTER.lon], ALMALYK_CENTER.zoom, { animate: !!animate });
+      return false;
+    }
+    if (pts.length === 1) {
+      leafletMap.setView(pts[0], 16, { animate: !!animate });
+      return true;
+    }
+    const L = window.L;
+    if (!L || typeof L.latLngBounds !== 'function') return false;
+    const bounds = L.latLngBounds(pts).pad(0.25);
+    leafletMap.fitBounds(bounds, { maxZoom: 16, animate: !!animate });
+    return true;
+  }
+  function centerMapOnAlmalyk(animate) {
+    if (!leafletMap && !ensureGeoMap()) return false;
+    leafletMap.setView([ALMALYK_CENTER.lat, ALMALYK_CENTER.lon], ALMALYK_CENTER.zoom, { animate: !!animate });
+    return true;
+  }
+  function focusMapDevice(deviceId) {
+    const id = String(deviceId || '');
+    const d = geoMapDevices(lastSummary, Date.now()).find((x) => x.deviceId === id && x.hasPoint);
+    if (!d) return false;
+    const panel = document.querySelector ? document.querySelector('[data-apanel="map"]') : null;
+    if ((panel && panel.hidden) || !leafletMap) {
+      if (panel && panel.hidden) switchPanel('map');
+      else renderGeoMap(lastSummary, Date.now());
+    }
+    if (!leafletMap) {
+      const status = $('mapStatus');
+      if (status) status.textContent = 'Карта не загрузилась — координаты устройства: ' + d.lat.toFixed(5) + ', ' + d.lon.toFixed(5) + '.';
+      return false;
+    }
+    try { leafletMap.setView([d.lat, d.lon], 16, { animate: true }); } catch (e) {}
+    const marker = mapMarkersById.get(d.deviceId);
+    if (marker && typeof marker.openPopup === 'function') {
+      try { marker.openPopup(); } catch (e) {}
+    }
+    return true;
+  }
+
   // ---------------- Рендер: рассылки ----------------
   function populateNewsTargets(summary) {
     const sel = $('newsTargetSelect');
@@ -739,6 +1102,7 @@
     renderGroups(summary, now);
     renderActivity(summary);
     renderGeoDevices(summary);
+    renderGeoMap(summary, now);
     populateNewsTargets(summary);
     renderNewsAdmin();
     renderUpdateCard();
@@ -811,6 +1175,14 @@
     document.querySelectorAll('.admin-panel').forEach((p) => { p.hidden = p.dataset.apanel !== name; });
     document.querySelectorAll('.admin-tab').forEach((b) => b.classList.toggle('is-active', b.dataset.atab === name));
     window.scrollTo(0, 0);
+    if (name === 'map') {
+      renderGeoMap(lastSummary || { devices: [] }, Date.now());
+      const sync = () => {
+        try { if (leafletMap) leafletMap.invalidateSize(); } catch (e) {}
+      };
+      if (typeof window.setTimeout === 'function') window.setTimeout(sync, 60);
+      else sync();
+    }
   }
   function bind() {
     const loginBtn = $('adminLoginBtn');
@@ -835,6 +1207,23 @@
           status.textContent = 'Не удалось загрузить apk/version.json с сайта. Проверьте интернет и попробуйте ещё раз.';
         }
       });
+    });
+    const openMapBtn = $('openMapBtn');
+    if (openMapBtn) openMapBtn.addEventListener('click', () => switchPanel('map'));
+    const mapAllBtn = $('mapAllBtn');
+    if (mapAllBtn) mapAllBtn.addEventListener('click', () => {
+      fitMapToDevices(true);
+      renderGeoMap(lastSummary || { devices: [] }, Date.now());
+    });
+    const mapAlmalykBtn = $('mapAlmalykBtn');
+    if (mapAlmalykBtn) mapAlmalykBtn.addEventListener('click', () => {
+      centerMapOnAlmalyk(true);
+      renderGeoMap(lastSummary || { devices: [] }, Date.now());
+    });
+    const mapList = $('mapDevicesList');
+    if (mapList) mapList.addEventListener('click', (e) => {
+      const btn = e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-map-focus]') : null;
+      if (btn) focusMapDevice(btn.getAttribute('data-map-focus'));
     });
     const logoutBtn = $('logoutBtn');
     if (logoutBtn) logoutBtn.addEventListener('click', logout);
@@ -879,6 +1268,8 @@
     verifyPin, fmtAgo, fmtDistance, deviceLabel, fmtDateTime, plural,
     sendNews, deleteNewsById, newsRecipientsCount,
     sendUpdateAll, loadLatestUpdateInfo, updateStats, appVersionText, normalizeLatestUpdate,
+    readGeoPoint, geoMapDevices, geoMapStats, renderGeoMap, fitMapToDevices, centerMapOnAlmalyk,
+    focusMapDevice, ALMALYK_CENTER,
     get summary() { return lastSummary; },
     get news() { return news.slice(); },
     get updateInfo() { return updateInfo; },
