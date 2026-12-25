@@ -570,9 +570,84 @@
       }
       refreshGeoPosition(true);
     });
+    const askAllow = $('geoAskAllowBtn');
+    if (askAllow) askAllow.addEventListener('click', () => {
+      closeDialog($('geoAskDialog'));
+      if (window.ParyNative) {
+        // В APK: уведомления (Android 13+) → геолокация «При использовании» → «Всегда».
+        if (typeof window.ParyNative.requestStartupPermissions === 'function') {
+          try { window.ParyNative.requestStartupPermissions(); } catch (e) {}
+        } else if (typeof window.ParyNative.requestLocationPermission === 'function') {
+          try { window.ParyNative.requestLocationPermission(); } catch (e) {}
+        }
+        return;
+      }
+      // В браузере вызов geolocation из клика открывает системный запрос доступа.
+      geoLastRefresh = 0;
+      refreshGeoPosition(true);
+    });
+    const askLater = $('geoAskLaterBtn');
+    if (askLater) askLater.addEventListener('click', () => closeDialog($('geoAskDialog')));
     const check = $('geoCheckBtn');
     if (check) check.addEventListener('click', () => refreshGeoPosition(true));
     if (geoConfigured()) refreshGeoPosition(false);
+  }
+
+  // ---------------- Запрос геолокации при входе ----------------
+  // При входе в приложение спрашиваем доступ к геолокации и фоновому
+  // отслеживанию, чтобы уведомление о прибытии в университет приходило
+  // автоматически (в APK — даже когда приложение закрыто).
+  let geoAskShownThisSession = false;
+  let geoAskTimer = null;
+  function geoNativeStatus() {
+    if (!window.ParyNative || typeof window.ParyNative.getStatus !== 'function') return null;
+    try {
+      const st = JSON.parse(window.ParyNative.getStatus());
+      return st && typeof st === 'object' ? st : null;
+    } catch (e) { return null; }
+  }
+  function geoAskNeeded() {
+    const st = geoNativeStatus();
+    if (st) {
+      if (st.location === false) return true;
+      if (st.location === true && st.locationBackground === false) return true;
+      return false;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return false;
+    if (geoPermState === 'granted' || geoPermState === 'denied') return false;
+    return true;
+  }
+  function maybeAskGeoOnEntry(delay) {
+    if (geoAskShownThisSession) return;
+    if (geoAskTimer) { clearTimeout(geoAskTimer); geoAskTimer = null; }
+    geoAskTimer = setTimeout(() => {
+      geoAskTimer = null;
+      if (geoAskShownThisSession) return;
+      const dlg = $('geoAskDialog');
+      if (!dlg) return;
+      const reg = $('registerDialog');
+      if (needsRegistration() || (reg && reg.open)) return;
+      if (!geoAskNeeded()) return;
+      geoAskShownThisSession = true;
+      const native = !!window.ParyNative;
+      const st = geoNativeStatus();
+      const needBackgroundOnly = native && st && st.location === true && st.locationBackground === false;
+      const textEl = $('geoAskText');
+      const hintEl = $('geoAskHint');
+      const allowBtn = $('geoAskAllowBtn');
+      if (textEl) {
+        textEl.textContent = needBackgroundOnly
+          ? 'Остался один шаг: разрешите геолокацию «Всегда», чтобы уведомление о прибытии в университет приходило, даже когда приложение закрыто.'
+          : 'Чтобы приложение знало, когда вы рядом с университетом, и автоматически присылало уведомление о прибытии, разрешите доступ к геолокации.';
+      }
+      if (hintEl) {
+        hintEl.textContent = native
+          ? 'В приложении для Android выберите «При использовании» и затем «Разрешить всегда» — так фоновое отслеживание сработает, даже когда приложение закрыто. Уведомления тоже должны быть разрешены.'
+          : 'В браузере уведомление о прибытии работает, пока приложение открыто. Для фоновых уведомлений установите APK для Android.';
+      }
+      if (allowBtn) allowBtn.textContent = needBackgroundOnly ? '📍 Разрешить «Всегда»' : '📍 Разрешить геолокацию';
+      openDialog(dlg);
+    }, delay == null ? 700 : delay);
   }
 
   let net = null;
@@ -3323,7 +3398,8 @@
         }
       }
       el.textContent = parts.join(' · ');
-      el.className = 'muted small' + (st.notifications && st.exact ? '' : ' native-warn');
+      const geoOk = st.location === undefined ? true : (st.location === true && st.locationBackground !== false);
+      el.className = 'muted small' + (st.notifications && st.exact && geoOk ? '' : ' native-warn');
     } catch (e) {}
   }
 
@@ -3609,10 +3685,14 @@
     refreshGeoPermission();
     geoLastRefresh = 0;
     if (geoConfigured()) refreshGeoPosition(false);
+    // После выдачи разрешений пересобираем план: будильник прибытия в фоне
+    // сразу подхватывает геозону и новую фоновую геолокацию.
+    syncNativeReminders(true);
     checkReminders();
     scheduleNetPublish();
     renderAppUpdate();
     loadAppUpdateInfo(false);
+    maybeAskGeoOnEntry(500);
   };
   window.__paryBuildReminderPlan = buildReminderPlan;
   window.__paryBuildNetSnapshot = buildNetSnapshot;
@@ -3623,6 +3703,8 @@
   window.__paryApplyNews = applyNewsFromNet;
   window.__paryApplyAppUpdate = applyAppUpdateFromNet;
   window.__paryLoadNews = loadNewsStore;
+  window.__paryGeoAskNeeded = geoAskNeeded;
+  window.__paryMaybeAskGeoOnEntry = maybeAskGeoOnEntry;
   window.__paryHandleGeoArrival = handleGeoArrival;
   window.__paryArrivalState = loadArrivalState;
   window.__paryProfileComplete = profileComplete;
@@ -3812,6 +3894,8 @@
     const firstWord = name.split(' ').filter(Boolean).slice(0, 2).join(' ');
     showToast(`Добро пожаловать, ${firstWord || name}!`);
     scheduleNetPublish();
+    // Сразу после регистрации при входе просим доступ к геолокации и фону.
+    maybeAskGeoOnEntry(500);
   }
 
   // ---------------- Ошибки форм / закрытие диалогов ----------------
@@ -4065,6 +4149,7 @@
     updatePermissionUI();
     handleShareHash();
     maybeShowRegistration();
+    maybeAskGeoOnEntry(900);
     window.addEventListener('hashchange', handleShareHash);
 
     // обновление статусов «сейчас/далее» и смена дня

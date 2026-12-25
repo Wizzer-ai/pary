@@ -478,6 +478,21 @@
     </form>
   </dialog>
 
+  <!-- ================= ДИАЛОГ: ГЕОЛОКАЦИЯ ПРИ ВХОДЕ ================= -->
+  <dialog id="geoAskDialog" class="sheet geo-ask-sheet" aria-labelledby="geoAskTitle">
+    <div class="sheet-head">
+      <h2 id="geoAskTitle">📍 Геолокация и уведомления о прибытии</h2>
+    </div>
+    <div class="sheet-body">
+      <p id="geoAskText">Чтобы приложение знало, когда вы рядом с университетом, и автоматически присылало уведомление о прибытии, разрешите доступ к геолокации.</p>
+      <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании» и затем «Разрешить всегда» — так уведомление о прибытии придёт, даже когда приложение закрыто. В браузере уведомление работает, пока приложение открыто.</p>
+    </div>
+    <div class="sheet-actions">
+      <button type="button" class="btn btn-primary btn-block" id="geoAskAllowBtn">📍 Разрешить геолокацию</button>
+      <button type="button" class="btn btn-outline btn-block" id="geoAskLaterBtn">Позже</button>
+    </div>
+  </dialog>
+
   <!-- ================= ДИАЛОГ: НАСТРОЙКИ ================= -->
   <dialog id="settingsDialog" class="sheet sheet-wide">
     <div class="sheet-head">
@@ -576,7 +591,7 @@
 
       <section class="settings-section" id="geoSection">
         <h3>Напоминания возле университета</h3>
-        <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Для этого нужно разрешение на геолокацию (в приложении — «Всегда», чтобы работало в фоне).</p>
+        <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Для этого нужно разрешение на геолокацию (в приложении — «При использовании» и «Всегда», чтобы работало в фоне). При входе приложение само попросит это разрешение.</p>
         <div class="permission-box">
           <span id="geoStatusText">Геолокация: проверяем…</span>
           <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>

@@ -31,11 +31,14 @@ public class MainActivity extends Activity {
     private static final int REQ_FILE = 1001;
     private static final int REQ_NOTIFICATIONS = 1002;
     private static final int REQ_LOCATION = 1003;
+    private static final int REQ_BACKGROUND_LOCATION = 1004;
 
     private WebView webView;
     private ValueCallback<Uri[]> fileCallback;
     private boolean notificationAsked = false;
     private boolean exactAlarmAsked = false;
+    private boolean backgroundDialogShown = false;
+    private boolean pendingStartupLocation = false;
     private String pendingUpdateUrl = null;
 
     @Override
@@ -197,25 +200,62 @@ public class MainActivity extends Activity {
                 && checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
     }
 
-    private void requestLocationFlow() {
+    /**
+     * Запрос геолокации: сначала «При использовании», затем «Всегда» (фоновая
+     * геолокация). Используется и при входе в приложение (кнопка «Разрешить» в
+     * стартовом диалоге), и из настроек.
+     */
+    private void requestLocationFlow(boolean fromUser) {
         if (Build.VERSION.SDK_INT >= 23 && !hasLocationPermission()) {
+            android.content.SharedPreferences prefs = getSharedPreferences("pary_native", MODE_PRIVATE);
+            boolean asked = prefs.getBoolean("location_asked", false);
+            boolean rationale = shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
+                    || shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION);
+            if (asked && !rationale) {
+                // Пользователь уже запретил геолокацию — системный диалог больше не появится,
+                // отправляем в настройки приложения, где можно выбрать «При использовании» / «Всегда».
+                new AlertDialog.Builder(this)
+                        .setTitle("Разрешите геолокацию")
+                        .setMessage("Чтобы приложение сообщало о прибытии в университет, откройте Разрешения → Местоположение и выберите «При использовании» или «Разрешить всегда».")
+                        .setPositiveButton("Открыть настройки", (dialog, which) -> openAppSettings())
+                        .setNegativeButton("Позже", null)
+                        .show();
+                return;
+            }
+            prefs.edit().putBoolean("location_asked", true).apply();
             requestPermissions(new String[]{
                     Manifest.permission.ACCESS_FINE_LOCATION,
                     Manifest.permission.ACCESS_COARSE_LOCATION
             }, REQ_LOCATION);
             return;
         }
-        if (Build.VERSION.SDK_INT >= 29 && !hasBackgroundLocationPermission()) {
-            new AlertDialog.Builder(this)
-                    .setTitle("Геолокация «Всегда»")
-                    .setMessage("Чтобы напоминания о парах приходили только возле университета, даже когда приложение закрыто, разрешите местоположение «Всегда»: Разрешения приложения → Местоположение → Разрешить всегда.")
-                    .setPositiveButton("Открыть настройки", (dialog, which) -> openAppSettings())
-                    .setNegativeButton("Позже", null)
-                    .show();
+        requestBackgroundLocationFlow(fromUser);
+    }
+
+    private void requestBackgroundLocationFlow(boolean fromUser) {
+        if (Build.VERSION.SDK_INT >= 29 && hasLocationPermission() && !hasBackgroundLocationPermission()) {
+            if (Build.VERSION.SDK_INT == 29) {
+                // Android 10: системный диалог позволяет сразу выбрать «Разрешить всегда».
+                requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BACKGROUND_LOCATION);
+                return;
+            }
+            showBackgroundLocationDialog();
             return;
         }
-        Toast.makeText(this, "Геолокация уже разрешена", Toast.LENGTH_SHORT).show();
+        if (fromUser) Toast.makeText(this, "Геолокация уже разрешена", Toast.LENGTH_SHORT).show();
         updateJsStatus();
+    }
+
+    private void showBackgroundLocationDialog() {
+        if (backgroundDialogShown || isFinishing()) return;
+        backgroundDialogShown = true;
+        new AlertDialog.Builder(this)
+                .setTitle("Геолокация «Всегда»")
+                .setMessage("Чтобы уведомление о прибытии в университет приходило, даже когда приложение закрыто, разрешите местоположение «Всегда»: Разрешения приложения → Местоположение → Разрешить всегда.")
+                .setPositiveButton("Открыть настройки", (dialog, which) -> openAppSettings())
+                .setNegativeButton("Позже", null)
+                .setOnDismissListener(dialog -> backgroundDialogShown = false)
+                .show();
     }
 
     private void maybeAskExactAlarm() {
@@ -289,10 +329,23 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_NOTIFICATIONS) {
             ReminderScheduler.rescheduleSaved(this);
-            maybeAskExactAlarm();
+            boolean continueLocation = pendingStartupLocation;
+            pendingStartupLocation = false;
+            if (continueLocation) {
+                // Стартовый запрос: после уведомлений сразу спрашиваем геолокацию.
+                requestLocationFlow(false);
+            } else {
+                maybeAskExactAlarm();
+            }
             updateJsStatus();
         } else if (requestCode == REQ_LOCATION) {
-            if (hasLocationPermission()) requestLocationFlow();
+            if (hasLocationPermission()) {
+                ReminderScheduler.rescheduleSaved(this);
+                requestBackgroundLocationFlow(false);
+            }
+            updateJsStatus();
+        } else if (requestCode == REQ_BACKGROUND_LOCATION) {
+            ReminderScheduler.rescheduleSaved(this);
             updateJsStatus();
         }
     }
@@ -302,6 +355,8 @@ public class MainActivity extends Activity {
         super.onResume();
         if (webView != null) webView.onResume();
         ReminderScheduler.rescheduleSaved(this);
+        // После возврата из настроек проверяем, не выдал ли пользователь фоновую геолокацию.
+        ArrivalScheduler.refresh(this);
         // Пользователь вернулся из настроек «Установка неизвестных приложений» — продолжаем обновление.
         if (pendingUpdateUrl != null && AppUpdater.canInstall(this)) {
             String url = pendingUpdateUrl;
@@ -412,7 +467,21 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void requestLocationPermission() {
-            runOnUiThread(MainActivity.this::requestLocationFlow);
+            runOnUiThread(() -> requestLocationFlow(true));
+        }
+
+        @JavascriptInterface
+        public void requestStartupPermissions() {
+            // Стартовый запрос при входе: уведомления (Android 13+), затем
+            // геолокация «При использовании» и фоновая «Всегда».
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
+                    pendingStartupLocation = true;
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+                    return;
+                }
+                requestLocationFlow(false);
+            });
         }
 
         @JavascriptInterface
