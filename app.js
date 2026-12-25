@@ -3483,17 +3483,23 @@
     }
   }
 
+  const FALLBACK_APK_URL = 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk';
+
   function startAppUpdate() {
     const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : '';
-    // Нативный установщик принимает ссылки сайта (apk/pary.apk) и релиза GitHub; для старого APK — обычный переход.
+    // Нативный установщик (APK 1.0.6+) сам скачивает APK: новые версии — с сайта,
+    // старые 1.0.6–1.0.9 — из релиза GitHub (тоже без аккаунта).
     if (window.ParyNative && typeof window.ParyNative.installUpdate === 'function') {
       try {
         window.ParyNative.installUpdate(rawUrl);
         return;
       } catch (e) {}
     }
-    const url = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/.test(rawUrl) ? rawUrl : 'apk/';
-    window.location.href = url;
+    // Старый APK без нативного установщика (до 1.0.6): уводим во внешний браузер
+    // по внешней ссылке GitHub. Ссылку на свой домен старый WebView пытается открыть
+    // внутри себя, а скачивать APK не умеет — кнопка выглядела бы «мёртвой».
+    // GitHub отдаёт файл без входа в аккаунт.
+    window.location.href = FALLBACK_APK_URL;
   }
 
   function skipAppUpdate() {
