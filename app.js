@@ -10,6 +10,9 @@
     qrcode.stringToBytes = qrcode.stringToBytesFuncs['UTF-8'];
   }
 
+  // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
+  // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
+  const WEB_BUILD = '2026-12-25.24';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -677,6 +680,7 @@
       name: String(state.profile && state.profile.name || '').slice(0, 60),
       group: String(state.profile && state.profile.group || '').slice(0, 60),
       platform: window.ParyNative ? 'android' : 'web',
+      webVersion: WEB_BUILD,
       appVersion: appVer && appVer.name ? String(appVer.name).slice(0, 32) : '',
       appVersionCode: appVer && appVer.code !== null ? Number(appVer.code) || 0 : 0,
       updatedAt: now,
@@ -3490,7 +3494,9 @@
   // Зеркало APK на jsDelivr (ветка apk-store, файл pary.apk): внешний домен,
   // прямая загрузка файла без страницы GitHub и без аккаунта. Нужно только старым
   // APK до 1.0.6, которые ещё не умеют обновляться внутри приложения.
-  const FALLBACK_APK_URL = 'https://github.com/Wizzer-ai/pary/releases/download/apk-latest/pary.apk';
+  // Даже резервная ссылка (если version.json ещё не загрузился) ведёт на зеркало,
+  // а не на github.com.
+  const FALLBACK_APK_URL = 'https://cdn.jsdelivr.net/gh/Wizzer-ai/pary@apk-store/pary.apk';
   const MIRROR_APK_URL_RE = /^https:\/\/cdn\.jsdelivr\.net\/gh\/Wizzer-ai\/pary@[0-9a-f]{7,40}\/pary\.apk$/;
 
   function hasNativeUpdater() {
@@ -3507,8 +3513,8 @@
   }
 
   // Одноразовое обновление старого APK: в нём нет нативного загрузчика, поэтому
-  // скачать APK можно только через браузер. Показываем понятное объяснение, а не
-  // молчаливый переход на GitHub.
+  // скачать APK можно только через браузер. Показываем понятное объяснение и ведём
+  // на прямой файл с зеркала (без страницы GitHub и без аккаунта).
   function openOldUpdateDialog() {
     const dlg = $('oldUpdateDialog');
     if (!dlg) {
@@ -3530,6 +3536,7 @@
     const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : '';
     // Нативный установщик (APK 1.0.6+) сам скачивает APK внутри приложения: новые
     // версии — с сайта, старые 1.0.6–1.0.9 — из релиза GitHub (тоже без аккаунта).
+    // После установки 1.0.11 обновление полностью внутри приложения, без браузера.
     if (hasNativeUpdater()) {
       try {
         window.ParyNative.installUpdate(rawUrl);
@@ -4204,6 +4211,8 @@
     setupGeo();
     setupNative();
     setupNet();
+    const webBuildInfo = $('webBuildInfo');
+    if (webBuildInfo) webBuildInfo.textContent = 'Версия интерфейса: ' + WEB_BUILD;
     updatePermissionUI();
     handleShareHash();
     maybeShowRegistration();

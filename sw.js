@@ -1,5 +1,5 @@
 /* Офлайн-кэш для PWA «Пары» */
-const CACHE_NAME = 'pary-shell-v23';
+const CACHE_NAME = 'pary-shell-v24';
 const ASSETS = [
   './',
   './index.html',
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(isNavigate ? './index.html' : req)
+      .catch(() => caches.match(isNavigate ? './index.html' : req, { ignoreSearch: true })
         .then((cached) => cached || Response.error()))
   );
 });
