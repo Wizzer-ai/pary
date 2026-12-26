@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-25.25';
+  const WEB_BUILD = '2026-12-26.26';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -3010,10 +3010,7 @@
     closeDialog($('aiDialog'));
     renderSettings();
     openDialog($('settingsDialog'));
-    const section = $('aiSettingsSection');
-    if (section && typeof section.scrollIntoView === 'function') {
-      setTimeout(() => section.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
-    }
+    setSettingsTab('ai');
   });
   $('aiAttachBtn').addEventListener('click', () => {
     const input = $('aiFileInput');
@@ -3199,9 +3196,64 @@
     }
     saveState();
   }
+  // Вкладки настроек: «Напоминания», «Профиль», «ИИ-помощник», «Приложение», «Данные».
+  // В каждом разделе только свои поля — длинная лента настроек больше не путается.
+  const SETTINGS_TABS = [
+    { id: 'reminders', btn: 'settingsTabReminders', panel: 'settingsPanelReminders' },
+    { id: 'profile', btn: 'settingsTabProfile', panel: 'settingsPanelProfile' },
+    { id: 'ai', btn: 'settingsTabAi', panel: 'settingsPanelAi' },
+    { id: 'app', btn: 'settingsTabApp', panel: 'settingsPanelApp' },
+    { id: 'data', btn: 'settingsTabData', panel: 'settingsPanelData' }
+  ];
+  let settingsTab = 'reminders';
+  function setSettingsTab(tab, opts) {
+    const item = SETTINGS_TABS.find((x) => x.id === tab) || SETTINGS_TABS[0];
+    settingsTab = item.id;
+    SETTINGS_TABS.forEach((x) => {
+      const btn = $(x.btn);
+      const panel = $(x.panel);
+      const on = x.id === item.id;
+      if (btn) {
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-selected', on ? 'true' : 'false');
+        btn.tabIndex = on ? 0 : -1;
+      }
+      if (panel) panel.hidden = !on;
+    });
+    if (!opts || !opts.keepScroll) {
+      const body = document.querySelector('#settingsDialog .sheet-body');
+      if (body && typeof body.scrollTo === 'function') body.scrollTo({ top: 0 });
+    }
+  }
+  const settingsTabsNav = $('settingsTabs');
+  if (settingsTabsNav) {
+    settingsTabsNav.addEventListener('click', (e) => {
+      const target = e && e.target;
+      const btn = target && typeof target.closest === 'function' ? target.closest('[data-settings-tab]') : null;
+      if (btn && btn.dataset) setSettingsTab(btn.dataset.settingsTab);
+    });
+    settingsTabsNav.addEventListener('keydown', (e) => {
+      const key = e && e.key;
+      if (key !== 'ArrowRight' && key !== 'ArrowLeft' && key !== 'Home' && key !== 'End') return;
+      const idx = SETTINGS_TABS.findIndex((x) => x.id === settingsTab);
+      let next = idx < 0 ? 0 : idx;
+      if (key === 'ArrowRight') next = (next + 1) % SETTINGS_TABS.length;
+      else if (key === 'ArrowLeft') next = (next - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+      else if (key === 'Home') next = 0;
+      else if (key === 'End') next = SETTINGS_TABS.length - 1;
+      if (e.preventDefault) e.preventDefault();
+      const item = SETTINGS_TABS[next];
+      setSettingsTab(item.id);
+      const btn = $(item.btn);
+      if (btn && typeof btn.focus === 'function') btn.focus();
+    });
+  }
+  setSettingsTab('reminders', { keepScroll: true });
+
   $('openSettingsBtn').addEventListener('click', () => {
     renderSettings();
     openDialog($('settingsDialog'));
+    setSettingsTab('reminders');
   });
   $('settingsDialog').addEventListener('change', (e) => {
     if (e.target && ['INPUT', 'SELECT'].includes(e.target.tagName)) readSettingsFromUI();
@@ -3908,6 +3960,8 @@
   window.__paryApplyAppUpdate = applyAppUpdateFromNet;
   window.__paryLoadNews = loadNewsStore;
   window.__paryGeoAskNeeded = geoAskNeeded;
+  window.__parySetSettingsTab = setSettingsTab;
+  window.__paryGetSettingsTab = () => settingsTab;
   window.__paryMaybeAskGeoOnEntry = maybeAskGeoOnEntry;
   window.__paryHandleGeoArrival = handleGeoArrival;
   window.__paryArrivalState = loadArrivalState;

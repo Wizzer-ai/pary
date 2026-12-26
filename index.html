@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=25">
+  <link rel="stylesheet" href="styles.css?v=26">
 </head>
 <body>
   <div class="app" id="app">
@@ -515,198 +515,226 @@
       <h2>Настройки</h2>
       <button type="button" class="icon-btn" data-close-dialog="settingsDialog" aria-label="Закрыть">✕</button>
     </div>
+
+    <nav class="settings-tabs" id="settingsTabs" role="tablist" aria-label="Разделы настроек">
+      <button type="button" class="settings-tab active" id="settingsTabReminders" role="tab" aria-selected="true" aria-controls="settingsPanelReminders" data-settings-tab="reminders">🔔 Напоминания</button>
+      <button type="button" class="settings-tab" id="settingsTabProfile" role="tab" aria-selected="false" aria-controls="settingsPanelProfile" data-settings-tab="profile" tabindex="-1">👤 Профиль</button>
+      <button type="button" class="settings-tab" id="settingsTabAi" role="tab" aria-selected="false" aria-controls="settingsPanelAi" data-settings-tab="ai" tabindex="-1">🤖 ИИ-помощник</button>
+      <button type="button" class="settings-tab" id="settingsTabApp" role="tab" aria-selected="false" aria-controls="settingsPanelApp" data-settings-tab="app" tabindex="-1">📱 Приложение</button>
+      <button type="button" class="settings-tab" id="settingsTabData" role="tab" aria-selected="false" aria-controls="settingsPanelData" data-settings-tab="data" tabindex="-1">🗂️ Данные</button>
+    </nav>
+
     <div class="sheet-body">
-      <section class="settings-section">
-        <h3>Уведомления</h3>
-        <div class="notice">
-          В браузере уведомления работают, пока вкладка открыта или приложение добавлено на главный экран. Надёжная работа при закрытом приложении появится в APK-версии.
-        </div>
-        <div class="permission-box">
-          <span id="notifyPermissionText">Разрешение на уведомления: не запрашивалось</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="requestNotifyBtn">Разрешить</button>
-        </div>
-        <label class="check-row">
-          <input type="checkbox" id="notifyEnabled">
-          <span><strong>Включить напоминания</strong></span>
-        </label>
-
-        <!-- 07:50 -->
-        <div class="reminder-card" id="morningCard">
-          <div class="reminder-head">
-            <label class="check-row">
-              <input type="checkbox" id="morningEnabled">
-              <span><strong>Утреннее напоминание</strong></span>
-            </label>
-            <label class="inline-time">
-              <span class="muted small">время</span>
-              <input type="time" id="morningTime" value="07:50">
-            </label>
+      <!-- ===== Напоминания и геолокация ===== -->
+      <div class="settings-panel" id="settingsPanelReminders" role="tabpanel" aria-labelledby="settingsTabReminders" data-settings-panel="reminders">
+        <section class="settings-section">
+          <h3>Уведомления</h3>
+          <div class="notice">
+            В браузере уведомления работают, пока вкладка открыта или приложение добавлено на главный экран. В приложении для Android они приходят, даже когда оно закрыто.
           </div>
-          <p class="muted small">Пары на сегодня, долги и приём преподавателей.</p>
-          <div class="day-chips" id="morningDays" aria-label="Дни утреннего напоминания"></div>
-        </div>
-
-        <!-- после 4-й пары -->
-        <div class="reminder-card" id="after4Card">
-          <div class="reminder-head">
-            <label class="check-row">
-              <input type="checkbox" id="after4Enabled">
-              <span><strong>После 4-й пары</strong></span>
-            </label>
+          <div class="permission-box">
+            <span id="notifyPermissionText">Разрешение на уведомления: не запрашивалось</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="requestNotifyBtn">Разрешить</button>
           </div>
-          <p class="muted small">Напомнить о долгах, когда освободилось время.</p>
-          <div class="day-chips" id="after4Days" aria-label="Дни напоминания после 4-й пары"></div>
-          <div class="fallback-row">
-            <label class="check-row">
-              <input type="checkbox" id="after4FallbackEnabled">
-              <span class="small">Если 4-й пары нет — напомнить в</span>
-            </label>
-            <input type="time" id="after4FallbackTime" value="14:00" aria-label="Время напоминания, если 4-й пары нет">
+          <label class="check-row">
+            <input type="checkbox" id="notifyEnabled">
+            <span><strong>Включить напоминания</strong></span>
+          </label>
+
+          <p class="settings-subhead">Какие напоминания присылать</p>
+
+          <!-- 07:50 -->
+          <div class="reminder-card" id="morningCard">
+            <div class="reminder-head">
+              <label class="check-row">
+                <input type="checkbox" id="morningEnabled">
+                <span><strong>Утреннее напоминание</strong></span>
+              </label>
+              <label class="inline-time">
+                <span class="muted small">время</span>
+                <input type="time" id="morningTime" value="07:50">
+              </label>
+            </div>
+            <p class="muted small">Пары на сегодня, долги и приём преподавателей.</p>
+            <div class="day-chips" id="morningDays" aria-label="Дни утреннего напоминания"></div>
           </div>
-        </div>
 
-        <!-- до пары -->
-        <div class="reminder-card" id="beforeClassCard">
-          <div class="reminder-head">
-            <label class="check-row">
-              <input type="checkbox" id="beforeClassEnabled">
-              <span><strong>Перед началом пары</strong></span>
-            </label>
-            <label class="inline-time">
-              <span class="muted small">за</span>
-              <input type="number" id="beforeClassMinutes" min="1" max="180" value="10" inputmode="numeric">
-              <span class="muted small">мин</span>
-            </label>
+          <!-- до пары -->
+          <div class="reminder-card" id="beforeClassCard">
+            <div class="reminder-head">
+              <label class="check-row">
+                <input type="checkbox" id="beforeClassEnabled">
+                <span><strong>Перед началом пары</strong></span>
+              </label>
+              <label class="inline-time">
+                <span class="muted small">за</span>
+                <input type="number" id="beforeClassMinutes" min="1" max="180" value="10" inputmode="numeric">
+                <span class="muted small">мин</span>
+              </label>
+            </div>
+            <div class="day-chips" id="beforeClassDays" aria-label="Дни напоминания перед парой"></div>
           </div>
-          <div class="day-chips" id="beforeClassDays" aria-label="Дни напоминания перед парой"></div>
-        </div>
 
-        <!-- до приёма преподавателя -->
-        <div class="reminder-card" id="beforePresenceCard">
-          <div class="reminder-head">
-            <label class="check-row">
-              <input type="checkbox" id="beforePresenceEnabled">
-              <span><strong>Перед приёмом преподавателя</strong></span>
-            </label>
-            <label class="inline-time">
-              <span class="muted small">за</span>
-              <input type="number" id="beforePresenceMinutes" min="1" max="180" value="15" inputmode="numeric">
-              <span class="muted small">мин</span>
-            </label>
+          <!-- до приёма преподавателя -->
+          <div class="reminder-card" id="beforePresenceCard">
+            <div class="reminder-head">
+              <label class="check-row">
+                <input type="checkbox" id="beforePresenceEnabled">
+                <span><strong>Перед приёмом преподавателя</strong></span>
+              </label>
+              <label class="inline-time">
+                <span class="muted small">за</span>
+                <input type="number" id="beforePresenceMinutes" min="1" max="180" value="15" inputmode="numeric">
+                <span class="muted small">мин</span>
+              </label>
+            </div>
+            <p class="muted small">Для дней приёма, у которых указано время начала.</p>
+            <div class="day-chips" id="beforePresenceDays" aria-label="Дни напоминания перед приёмом"></div>
           </div>
-          <p class="muted small">Для дней приёма, у которых указано время начала.</p>
-          <div class="day-chips" id="beforePresenceDays" aria-label="Дни напоминания перед приёмом"></div>
-        </div>
 
-        <label class="check-row">
-          <input type="checkbox" id="notifySound">
-          <span>Звук при напоминании</span>
-        </label>
-        <button type="button" class="btn btn-outline btn-block" id="testNotifyBtn">🔔 Проверить уведомление</button>
-      </section>
+          <!-- после 4-й пары -->
+          <div class="reminder-card" id="after4Card">
+            <div class="reminder-head">
+              <label class="check-row">
+                <input type="checkbox" id="after4Enabled">
+                <span><strong>После 4-й пары</strong></span>
+              </label>
+            </div>
+            <p class="muted small">Напомнить о долгах, когда освободилось время.</p>
+            <div class="day-chips" id="after4Days" aria-label="Дни напоминания после 4-й пары"></div>
+            <div class="fallback-row">
+              <label class="check-row">
+                <input type="checkbox" id="after4FallbackEnabled">
+                <span class="small">Если 4-й пары нет — напомнить в</span>
+              </label>
+              <input type="time" id="after4FallbackTime" value="14:00" aria-label="Время напоминания, если 4-й пары нет">
+            </div>
+          </div>
 
-      <section class="settings-section" id="geoSection">
-        <h3>Напоминания возле университета</h3>
-        <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Для этого нужно разрешение на геолокацию (в приложении — «При использовании» и «Всегда», чтобы работало в фоне). При входе приложение само попросит это разрешение.</p>
-        <div class="permission-box">
-          <span id="geoStatusText">Геолокация: проверяем…</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
-        </div>
-        <p class="muted small" id="geoInfoText"></p>
-        <label class="check-row">
-          <input type="checkbox" id="geoShareToggle" checked>
-          <span>Показывать моё местоположение на общей карте</span>
-        </label>
-        <button type="button" class="btn btn-outline btn-block" id="geoCheckBtn">📍 Проверить, где я</button>
-      </section>
+          <label class="check-row">
+            <input type="checkbox" id="notifySound">
+            <span>Звук при напоминании</span>
+          </label>
+          <button type="button" class="btn btn-outline btn-block" id="testNotifyBtn">🔔 Проверить уведомление</button>
+        </section>
 
-      <section class="settings-section" id="profileSection">
-        <h3>Профиль и общая сеть</h3>
-        <p class="muted small">Имя и группа сохраняются на устройстве и используются в общей сети. Устройство само отправляет своё расписание и последние действия — отдельного сервера нет. Долги, телефоны и заметки не передаются.</p>
-        <label class="field">
-          <span>ФИО</span>
-          <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name">
-        </label>
-        <label class="field">
-          <span>Группа</span>
-          <input type="text" id="profileGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off">
-        </label>
-        <p class="muted small" id="netStatusText">Синхронизация: не настроена</p>
-      </section>
+        <section class="settings-section" id="geoSection">
+          <h3>Напоминания возле университета</h3>
+          <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Для этого нужно разрешение на геолокацию (в приложении — «При использовании» и «Всегда», чтобы работало в фоне). При входе приложение само попросит это разрешение.</p>
+          <div class="permission-box">
+            <span id="geoStatusText">Геолокация: проверяем…</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
+          </div>
+          <p class="muted small" id="geoInfoText"></p>
+          <label class="check-row">
+            <input type="checkbox" id="geoShareToggle" checked>
+            <span>Показывать моё местоположение на общей карте</span>
+          </label>
+          <button type="button" class="btn btn-outline btn-block" id="geoCheckBtn">📍 Проверить, где я</button>
+        </section>
+      </div>
 
-      <section class="settings-section" id="nativeNotifySection" hidden>
-        <h3>Фоновые уведомления (приложение)</h3>
-        <p class="muted small">В установленном приложении напоминания приходят, даже когда оно закрыто. На Xiaomi/Redmi дополнительно включите автозапуск и снимите ограничения батареи.</p>
-        <p class="muted small" id="nativeNotifyStatus"></p>
-        <div class="native-update-box" id="nativeUpdateBox" hidden>
-          <p class="muted small" id="nativeUpdateText"></p>
-          <button type="button" class="btn btn-primary btn-block" id="nativeUpdateBtn">⬆️ Обновить приложение</button>
-          <a class="btn btn-outline btn-block" id="nativeManualApkLink" href="https://cdn.jsdelivr.net/gh/Wizzer-ai/pary@apk-store/pary.apk" rel="noopener">📥 Скачать APK вручную</a>
-          <p class="muted small">Если кнопка «Обновить» не срабатывает, нажмите «Скачать APK вручную» — откроется браузер, скачайте файл и установите поверх старой версии. Аккаунт GitHub не нужен.</p>
-        </div>
-        <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
-        <button type="button" class="btn btn-outline btn-block" id="nativeLocationBtn">📍 Разрешить геолокацию («Всегда»)</button>
-        <button type="button" class="btn btn-ghost btn-block" id="nativeExactAlarmBtn">⏰ Точные будильники</button>
-        <button type="button" class="btn btn-ghost btn-block" id="nativeAppSettingsBtn">⚙️ Разрешения приложения</button>
-        <button type="button" class="btn btn-ghost btn-block" id="nativeAutostartBtn">🚀 Автозапуск (Xiaomi)</button>
-        <button type="button" class="btn btn-ghost btn-block" id="nativeBatteryBtn">🔋 Батарея без ограничений</button>
-      </section>
+      <!-- ===== Профиль и экран ===== -->
+      <div class="settings-panel" id="settingsPanelProfile" role="tabpanel" aria-labelledby="settingsTabProfile" data-settings-panel="profile" hidden>
+        <section class="settings-section" id="profileSection">
+          <h3>Профиль и общая сеть</h3>
+          <p class="muted small">Имя и группа сохраняются на устройстве и используются в общей сети. Устройство само отправляет своё расписание и последние действия — отдельного сервера нет. Долги, телефоны и заметки не передаются.</p>
+          <label class="field">
+            <span>ФИО</span>
+            <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name">
+          </label>
+          <label class="field">
+            <span>Группа</span>
+            <input type="text" id="profileGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off">
+          </label>
+          <p class="muted small" id="netStatusText">Синхронизация: не настроена</p>
+        </section>
 
-      <section class="settings-section" id="apkDownloadSection">
-        <h3>Приложение для Android</h3>
-        <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто. Новые версии устанавливаются поверх старой — расписание и настройки сохраняются, а в самом приложении появляется кнопка «Обновить».</p>
-        <a class="btn btn-primary btn-block" href="apk/" target="_blank" rel="noopener">📥 Скачать APK</a>
-        <p class="muted small" id="webBuildInfo"></p>
-      </section>
+        <section class="settings-section" id="appearanceSection">
+          <h3>Экран и версия</h3>
+          <p class="muted small">Приложение занимает весь экран и всегда работает в масштабе <b id="uiScaleValue">100%</b> — вёрстка не сдвигается и не «плавает» при прокрутке и открытии клавиатуры.</p>
+          <div class="ui-scale-row" hidden>
+            <input type="range" id="uiScaleRange" min="80" max="130" step="5" value="100" aria-label="Масштаб интерфейса">
+            <button type="button" class="btn btn-ghost btn-sm" id="uiScaleResetBtn">100%</button>
+          </div>
+          <p class="muted small" id="webBuildInfo"></p>
+        </section>
+      </div>
 
-      <section class="settings-section" id="appearanceSection">
-        <h3>Экран</h3>
-        <p class="muted small">Приложение занимает весь экран и всегда работает в масштабе <b id="uiScaleValue">100%</b> — вёрстка не сдвигается и не «плавает» при прокрутке и открытии клавиатуры.</p>
-        <div class="ui-scale-row" hidden>
-          <input type="range" id="uiScaleRange" min="80" max="130" step="5" value="100" aria-label="Масштаб интерфейса">
-          <button type="button" class="btn btn-ghost btn-sm" id="uiScaleResetBtn">100%</button>
-        </div>
-      </section>
+      <!-- ===== ИИ-помощник ===== -->
+      <div class="settings-panel" id="settingsPanelAi" role="tabpanel" aria-labelledby="settingsTabAi" data-settings-panel="ai" hidden>
+        <section class="settings-section" id="aiSettingsSection">
+          <h3>ИИ-помощник (Gemini)</h3>
+          <p class="muted small">Скиньте PDF, фото или текст расписания — помощник разберёт его и заполнит пары. Можно и просто написать: «убери пару по физике в среду» или «перенеси лабу на четверг».</p>
+          <label class="field">
+            <span id="aiKeyLabel">API-ключ Google AI Studio</span>
+            <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
+          </label>
+          <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство; при желании ключ можно заменить другим.</p>
+          <div class="ai-key-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="aiSaveKeyBtn">💾 Сохранить ключ</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="aiClearKeyBtn">Удалить</button>
+            <a class="btn btn-outline btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Получить ключ</a>
+          </div>
+          <label class="field">
+            <span>Модель</span>
+            <select id="aiModelSelect">
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite — бесплатно ~500 запросов/день (рекомендую)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash — умнее, но бесплатно ~20 запросов/день</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite — запасная, ~500 запросов/день</option>
+              <option value="gemini-3.6-flash">gemini-3.6-flash — предыдущая Flash, ~20 запросов/день</option>
+            </select>
+          </label>
+          <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
+          <p class="muted small" id="aiSharedNote" hidden></p>
+          <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
+          <p class="muted small">На ИИ-помощника действует общий лимит — 7 запросов в день на устройство. Ключ не попадает в экспорт и шаринг. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
+        </section>
+      </div>
 
-      <section class="settings-section" id="aiSettingsSection">
-        <h3>ИИ-помощник (Gemini)</h3>
-        <p class="muted small">Скиньте PDF, фото или текст расписания — помощник разберёт его и заполнит пары. Можно и просто написать: «убери пару по физике в среду» или «перенеси лабу на четверг».</p>
-        <label class="field">
-          <span id="aiKeyLabel">API-ключ Google AI Studio</span>
-          <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
-        </label>
-        <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство; при желании ключ можно заменить другим.</p>
-        <div class="ai-key-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="aiSaveKeyBtn">💾 Сохранить ключ</button>
-          <button type="button" class="btn btn-ghost btn-sm" id="aiClearKeyBtn">Удалить</button>
-          <a class="btn btn-outline btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Получить ключ</a>
-        </div>
-        <label class="field">
-          <span>Модель</span>
-          <select id="aiModelSelect">
-            <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite — бесплатно ~500 запросов/день (рекомендую)</option>
-            <option value="gemini-3.8-flash">gemini-3.8-flash — умнее, но бесплатно ~20 запросов/день</option>
-            <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite — запасная, ~500 запросов/день</option>
-            <option value="gemini-3.6-flash">gemini-3.6-flash — предыдущая Flash, ~20 запросов/день</option>
-          </select>
-        </label>
-        <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
-        <p class="muted small" id="aiSharedNote" hidden></p>
-        <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
-        <p class="muted small">На ИИ-помощника действует общий лимит — 7 запросов в день на устройство. Ключ не попадает в экспорт и шаринг. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
-      </section>
+      <!-- ===== Приложение (APK/PWA) ===== -->
+      <div class="settings-panel" id="settingsPanelApp" role="tabpanel" aria-labelledby="settingsTabApp" data-settings-panel="app" hidden>
+        <section class="settings-section" id="nativeNotifySection" hidden>
+          <h3>Приложение и уведомления</h3>
+          <p class="muted small">В установленном приложении напоминания приходят, даже когда оно закрыто. На Xiaomi/Redmi дополнительно включите автозапуск и снимите ограничения батареи.</p>
+          <p class="muted small" id="nativeNotifyStatus"></p>
+          <div class="native-update-box" id="nativeUpdateBox" hidden>
+            <p class="muted small" id="nativeUpdateText"></p>
+            <button type="button" class="btn btn-primary btn-block" id="nativeUpdateBtn">⬆️ Обновить приложение</button>
+            <a class="btn btn-outline btn-block" id="nativeManualApkLink" href="https://cdn.jsdelivr.net/gh/Wizzer-ai/pary@apk-store/pary.apk" rel="noopener">📥 Скачать APK вручную</a>
+            <p class="muted small">Если кнопка «Обновить» не срабатывает, нажмите «Скачать APK вручную» — откроется браузер, скачайте файл и установите поверх старой версии. Аккаунт GitHub не нужен.</p>
+          </div>
+          <p class="settings-subhead">Проверка</p>
+          <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
+          <p class="settings-subhead">Разрешения и фон</p>
+          <button type="button" class="btn btn-outline btn-block" id="nativeLocationBtn">📍 Разрешить геолокацию («Всегда»)</button>
+          <button type="button" class="btn btn-ghost btn-block" id="nativeExactAlarmBtn">⏰ Точные будильники</button>
+          <button type="button" class="btn btn-ghost btn-block" id="nativeAppSettingsBtn">⚙️ Разрешения приложения</button>
+          <button type="button" class="btn btn-ghost btn-block" id="nativeAutostartBtn">🚀 Автозапуск (Xiaomi)</button>
+          <button type="button" class="btn btn-ghost btn-block" id="nativeBatteryBtn">🔋 Батарея без ограничений</button>
+        </section>
 
-      <section class="settings-section">
-        <h3>Данные</h3>
-        <p class="muted small">Экспорт и шаринг содержат только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
-        <div class="share-actions">
-          <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
-          <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
-        </div>
-        <a class="btn btn-ghost btn-block" href="admin.html" target="_blank" rel="noopener">🛠️ Админ-панель (для старосты)</a>
-        <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
-        <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
-      </section>
+        <section class="settings-section" id="apkDownloadSection">
+          <h3>Приложение для Android</h3>
+          <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто. Новые версии устанавливаются поверх старой — расписание и настройки сохраняются, а в самом приложении появляется кнопка «Обновить».</p>
+          <a class="btn btn-primary btn-block" href="apk/" target="_blank" rel="noopener">📥 Скачать APK</a>
+        </section>
+      </div>
+
+      <!-- ===== Данные ===== -->
+      <div class="settings-panel" id="settingsPanelData" role="tabpanel" aria-labelledby="settingsTabData" data-settings-panel="data" hidden>
+        <section class="settings-section">
+          <h3>Данные</h3>
+          <p class="muted small">Экспорт и шаринг содержат только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
+          <div class="share-actions">
+            <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
+            <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
+          </div>
+          <a class="btn btn-ghost btn-block" href="admin.html" target="_blank" rel="noopener">🛠️ Админ-панель (для старосты)</a>
+          <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
+          <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
+        </section>
+      </div>
     </div>
   </dialog>
 
@@ -714,11 +742,11 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=25" defer></script>
-  <script src="preset.js?v=25" defer></script>
-  <script src="ai-config.js?v=25" defer></script>
-  <script src="admin-config.js?v=25" defer></script>
-  <script src="net.js?v=25" defer></script>
-  <script src="app.js?v=25" defer></script>
+  <script src="vendor/qrcode.js?v=26" defer></script>
+  <script src="preset.js?v=26" defer></script>
+  <script src="ai-config.js?v=26" defer></script>
+  <script src="admin-config.js?v=26" defer></script>
+  <script src="net.js?v=26" defer></script>
+  <script src="app.js?v=26" defer></script>
 </body>
 </html>
