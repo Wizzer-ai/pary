@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-26.26';
+  const WEB_BUILD = '2026-12-26.27';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -482,6 +482,8 @@
   let geoLastTryAt = 0;
   let geoManualPending = false;
   let geoNativeTimer = null;
+  // Точка получена в этой сессии — для обязательной проверки геолокации в браузере.
+  let geoSessionFix = false;
 
   function geoShareEnabled() {
     try { return localStorage.getItem(SHARE_KEY) !== '0'; } catch (e) { return true; }
@@ -573,8 +575,9 @@
         geoPermState = res && res.state ? res.state : 'unknown';
         updateGeoUI();
         maybeRefreshGeo();
+        syncGeoGate(0);
         if (res && typeof res.addEventListener === 'function') {
-          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); maybeRefreshGeo(); });
+          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); maybeRefreshGeo(); syncGeoGate(0); });
         }
       }).catch(() => {});
     } catch (e) {}
@@ -595,10 +598,12 @@
     geoManualPending = false;
     lastPos = { lat: la, lon: lo, at: Number(at) || Date.now(), acc: Math.round(Number(acc) || 0) };
     geoPermState = 'granted';
+    geoSessionFix = true;
     try { localStorage.setItem(POS_KEY, JSON.stringify(lastPos)); } catch (e) {}
     handleGeoArrival();
     updateGeoUI();
     scheduleNetPublish();
+    syncGeoGate(0);
     if (wasManual) {
       const d = geoDistance();
       const inside = d !== null && d <= geoConfig.radius;
@@ -620,6 +625,7 @@
     if (code === 'permission' && geoNativeGranted() !== true) geoPermState = 'denied';
     updateGeoUI();
     scheduleNetPublish();
+    syncGeoGate(0);
     if (wasManual) showToast(code === 'permission' ? 'Разрешите доступ к геолокации в настройках' : 'Не удалось определить местоположение');
   }
   function refreshGeoPosition(manual) {
@@ -690,22 +696,40 @@
     });
     const askAllow = $('geoAskAllowBtn');
     if (askAllow) askAllow.addEventListener('click', () => {
-      closeDialog($('geoAskDialog'));
-      if (window.ParyNative) {
+      const status = geoGateStatus();
+      if (!status.required) { syncGeoGate(0); return; }
+      if (status.kind === 'native-location') {
         // В APK: уведомления (Android 13+) → геолокация «При использовании» → «Всегда».
-        if (typeof window.ParyNative.requestStartupPermissions === 'function') {
+        // Обязательное окно не закрываем: оно закроется само, когда разрешения появятся.
+        if (window.ParyNative && typeof window.ParyNative.requestStartupPermissions === 'function') {
           try { window.ParyNative.requestStartupPermissions(); } catch (e) {}
-        } else if (typeof window.ParyNative.requestLocationPermission === 'function') {
+        } else if (window.ParyNative && typeof window.ParyNative.requestLocationPermission === 'function') {
           try { window.ParyNative.requestLocationPermission(); } catch (e) {}
+        } else {
+          geoLastRefresh = 0;
+          refreshGeoPosition(true);
         }
         return;
       }
-      // В браузере вызов geolocation из клика открывает системный запрос доступа.
+      if (status.kind === 'native-background') {
+        if (window.ParyNative && typeof window.ParyNative.requestLocationPermission === 'function') {
+          try { window.ParyNative.requestLocationPermission(); } catch (e) {}
+        } else if (window.ParyNative && typeof window.ParyNative.requestStartupPermissions === 'function') {
+          try { window.ParyNative.requestStartupPermissions(); } catch (e) {}
+        }
+        return;
+      }
+      if (status.kind === 'native-gps-off') { openGeoSystemSettings(); return; }
+      // В браузере вызов geolocation из клика открывает системный запрос доступа,
+      // а после разрешения сразу определяем точку. Окно закроется после успешной точки.
+      refreshGeoPermission();
       geoLastRefresh = 0;
       refreshGeoPosition(true);
     });
-    const askLater = $('geoAskLaterBtn');
-    if (askLater) askLater.addEventListener('click', () => closeDialog($('geoAskDialog')));
+    const askRetry = $('geoAskRetryBtn');
+    if (askRetry) askRetry.addEventListener('click', retryGeoGate);
+    const askSettings = $('geoAskSettingsBtn');
+    if (askSettings) askSettings.addEventListener('click', openGeoSystemSettings);
     const check = $('geoCheckBtn');
     if (check) check.addEventListener('click', () => {
       // В APK без разрешения сначала показываем системный запрос, а не сразу ошибку.
@@ -721,12 +745,15 @@
     maybeRefreshGeo();
   }
 
-  // ---------------- Запрос геолокации при входе ----------------
-  // При входе в приложение спрашиваем доступ к геолокации и фоновому
-  // отслеживанию, чтобы уведомление о прибытии в университет приходило
-  // автоматически (в APK — даже когда приложение закрыто).
-  let geoAskShownThisSession = false;
+  // ---------------- Обязательная геолокация при входе ----------------
+  // Приложение не работает, пока пользователь не включит геолокацию:
+  // в APK — разрешения «При использовании» и «Всегда» (для фонового
+  // уведомления о прибытии) и включённая геолокация в системе;
+  // в браузере — разрешение и успешно определённая точка.
+  // Окно нельзя закрыть: нет кнопки «Позже», Esc/фон игнорируются,
+  // а при попытке закрыть оно возвращается.
   let geoAskTimer = null;
+  let geoGateTimer = null;
   function geoNativeStatus() {
     if (!window.ParyNative || typeof window.ParyNative.getStatus !== 'function') return null;
     try {
@@ -734,49 +761,162 @@
       return st && typeof st === 'object' ? st : null;
     } catch (e) { return null; }
   }
-  function geoAskNeeded() {
-    const st = geoNativeStatus();
-    if (st) {
-      if (st.location === false) return true;
-      if (st.location === true && st.locationBackground === false) return true;
-      return false;
+  function geoGateStatus() {
+    const bridge = !!(window.ParyNative && typeof window.ParyNative.getStatus === 'function');
+    if (bridge) {
+      const st = geoNativeStatus();
+      // Старые APK без полей геолокации в getStatus: работает браузерный путь WebView.
+      if (st && st.location !== undefined) {
+        if (st.location !== true) return { required: true, kind: 'native-location' };
+        if (st.locationBackground === false) return { required: true, kind: 'native-background' };
+        if (st.locationOn === false) return { required: true, kind: 'native-gps-off' };
+        return { required: false, kind: 'ok' };
+      }
     }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) return false;
-    if (geoPermState === 'granted' || geoPermState === 'denied') return false;
-    return true;
+    const hasGeo = typeof navigator !== 'undefined' && !!navigator.geolocation;
+    if (!hasGeo) return { required: true, kind: 'web-unsupported' };
+    const state = geoEffectiveState();
+    if (state === 'denied') return { required: true, kind: 'web-denied' };
+    if (geoSessionFix) return { required: false, kind: 'ok' };
+    if (geoLastError && geoLastError.code === 'permission') return { required: true, kind: 'web-denied' };
+    if (geoLastError && (geoLastError.code === 'unavailable' || geoLastError.code === 'timeout')) {
+      return { required: true, kind: 'web-position-error' };
+    }
+    if (state === 'granted') return { required: true, kind: 'web-checking' };
+    return { required: true, kind: 'web-permission' };
   }
-  function maybeAskGeoOnEntry(delay) {
-    if (geoAskShownThisSession) return;
+  function geoAskNeeded() { return geoGateStatus().required; }
+  function setGeoGateStatus(text, bad) {
+    const el = $('geoAskError');
+    if (!el) return;
+    if (!text) { el.hidden = true; el.textContent = ''; el.className = 'geo-gate-status'; return; }
+    el.hidden = false;
+    el.textContent = text;
+    el.className = 'geo-gate-status' + (bad ? ' bad' : '');
+  }
+  function updateGeoGateUI(status) {
+    const kind = status && status.kind ? status.kind : 'web-permission';
+    const native = kind.indexOf('native-') === 0;
+    const textEl = $('geoAskText');
+    const hintEl = $('geoAskHint');
+    const allowBtn = $('geoAskAllowBtn');
+    const retryBtn = $('geoAskRetryBtn');
+    const settingsBtn = $('geoAskSettingsBtn');
+    if (textEl) {
+      if (kind === 'native-background') {
+        textEl.textContent = 'Остался один шаг: разрешите геолокацию «Всегда», чтобы уведомление о прибытии в университет приходило, даже когда приложение закрыто. Без этого приложение не откроется.';
+      } else if (kind === 'native-gps-off') {
+        textEl.textContent = 'Геолокация выключена в системе. Включите её, чтобы приложение знало, когда вы рядом с университетом, и присылало напоминания и уведомление о прибытии. Без геолокации приложение не работает.';
+      } else if (kind === 'web-denied' || kind === 'web-position-error') {
+        textEl.textContent = 'Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом, а при прибытии приходит отдельное уведомление. Выполните шаг ниже — окно закроется само.';
+      } else if (kind === 'web-unsupported') {
+        textEl.textContent = 'На этом устройстве геолокация недоступна, а без неё приложение не может работать: напоминания о парах приходят только рядом с университетом. Откройте приложение на телефоне.';
+      } else {
+        textEl.textContent = 'Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом, а при прибытии приходит отдельное уведомление. Доступ к геолокации обязателен — пока он не выдан, приложение не откроется.';
+      }
+    }
+    if (hintEl) {
+      if (kind === 'native-location') {
+        hintEl.textContent = 'В приложении для Android выберите «При использовании», затем «Разрешить всегда» — так уведомление о прибытии сработает, даже когда приложение закрыто. Если окно не появилось, откройте настройки и включите «Местоположение» вручную.';
+      } else if (kind === 'native-background') {
+        hintEl.textContent = 'Откройте «Настройки» → «Разрешения» → «Местоположение» и выберите «Разрешить всегда». Без этого уведомление о прибытии не сработает, когда приложение закрыто. После возврата в приложение окно закроется само.';
+      } else if (kind === 'native-gps-off') {
+        hintEl.textContent = 'Включите геолокацию (GPS) в настройках телефона и вернитесь в приложение — окно закроется само. На Xiaomi/Redmi переключатель находится в шторке уведомлений или в «Настройки» → «Местоположение».';
+      } else {
+        hintEl.textContent = 'В браузере нажмите «Разрешить» в запросе доступа. Если запрос больше не появляется, откройте настройки сайта (значок слева от адреса) → «Геолокация» → «Разрешить» и нажмите «Проверить снова». Уведомление о прибытии в браузере работает, пока приложение открыто; для фоновых установите APK для Android.';
+      }
+    }
+    if (allowBtn) {
+      allowBtn.textContent = ({
+        'native-location': '📍 Разрешить геолокацию',
+        'native-background': '📍 Разрешить «Всегда»',
+        'native-gps-off': '⚙️ Включить геолокацию',
+        'web-permission': '📍 Разрешить геолокацию',
+        'web-checking': '🔄 Проверить геолокацию',
+        'web-position-error': '🔄 Проверить снова',
+        'web-denied': '🔄 Проверить снова',
+        'web-unsupported': '🔄 Проверить снова'
+      })[kind] || '📍 Разрешить геолокацию';
+    }
+    if (retryBtn) {
+      retryBtn.hidden = !native;
+      retryBtn.textContent = '🔄 Проверить снова';
+    }
+    if (settingsBtn) {
+      settingsBtn.hidden = !native;
+      settingsBtn.textContent = (window.ParyNative && typeof window.ParyNative.openLocationSettings === 'function')
+        ? '⚙️ Настройки геолокации'
+        : '⚙️ Настройки приложения';
+    }
+    if (kind === 'web-denied') {
+      setGeoGateStatus('Доступ к геолокации запрещён. Разрешите геолокацию для этого сайта в настройках браузера и нажмите «Проверить снова».', true);
+    } else if (kind === 'web-position-error') {
+      const errText = geoLastError && geoLastError.text ? geoLastError.text : 'геолокация недоступна';
+      setGeoGateStatus('Разрешение есть, но координаты не определяются (' + errText + '). Включите геолокацию (GPS) в настройках устройства и нажмите «Проверить снова».', true);
+    } else if (kind === 'web-checking') {
+      setGeoGateStatus('Определяем ваше местоположение…', false);
+    } else if (kind === 'web-unsupported') {
+      setGeoGateStatus('Геолокация не поддерживается этим браузером или устройством.', true);
+    } else {
+      setGeoGateStatus('', false);
+    }
+  }
+  function openGeoSystemSettings() {
+    if (!window.ParyNative) return;
+    try {
+      if (typeof window.ParyNative.openLocationSettings === 'function') { window.ParyNative.openLocationSettings(); return; }
+      if (typeof window.ParyNative.openAppSettings === 'function') window.ParyNative.openAppSettings();
+    } catch (e) {}
+  }
+  function retryGeoGate() {
+    if (window.ParyNative) {
+      updateNativeStatus();
+      refreshGeoPermission();
+      geoLastRefresh = 0;
+      if (geoNativeGranted() === true) maybeRefreshGeo();
+    } else {
+      refreshGeoPermission();
+      geoLastRefresh = 0;
+      if (geoTrackingAllowed()) refreshGeoPosition(true);
+    }
+    syncGeoGate(0);
+  }
+  function syncGeoGate(delay) {
     if (geoAskTimer) { clearTimeout(geoAskTimer); geoAskTimer = null; }
-    geoAskTimer = setTimeout(() => {
+    const run = () => {
       geoAskTimer = null;
-      if (geoAskShownThisSession) return;
       const dlg = $('geoAskDialog');
       if (!dlg) return;
+      if (geoGateTimer) { clearTimeout(geoGateTimer); geoGateTimer = null; }
       const reg = $('registerDialog');
-      if (needsRegistration() || (reg && reg.open)) return;
-      if (!geoAskNeeded()) return;
-      geoAskShownThisSession = true;
-      const native = !!window.ParyNative;
-      const st = geoNativeStatus();
-      const needBackgroundOnly = native && st && st.location === true && st.locationBackground === false;
-      const textEl = $('geoAskText');
-      const hintEl = $('geoAskHint');
-      const allowBtn = $('geoAskAllowBtn');
-      if (textEl) {
-        textEl.textContent = needBackgroundOnly
-          ? 'Остался один шаг: разрешите геолокацию «Всегда», чтобы уведомление о прибытии в университет приходило, даже когда приложение закрыто.'
-          : 'Чтобы приложение знало, когда вы рядом с университетом, и автоматически присылало уведомление о прибытии, разрешите доступ к геолокации.';
+      const regOpen = !!(reg && reg.open);
+      const status = geoGateStatus();
+      if (status.required && (needsRegistration() || regOpen)) {
+        if (dlg.open) closeDialog(dlg);
+        return;
       }
-      if (hintEl) {
-        hintEl.textContent = native
-          ? 'В приложении для Android выберите «При использовании» и затем «Разрешить всегда» — так фоновое отслеживание сработает, даже когда приложение закрыто. Уведомления тоже должны быть разрешены.'
-          : 'В браузере уведомление о прибытии работает, пока приложение открыто. Для фоновых уведомлений установите APK для Android.';
+      if (!status.required) {
+        if (dlg.open) closeDialog(dlg);
+        return;
       }
-      if (allowBtn) allowBtn.textContent = needBackgroundOnly ? '📍 Разрешить «Всегда»' : '📍 Разрешить геолокацию';
-      openDialog(dlg);
-    }, delay == null ? 700 : delay);
+      updateGeoGateUI(status);
+      if (!dlg.open) {
+        // Обязательное окно перекрывает всё остальное: закрываем открытые разделы настроек/ИИ.
+        if ($('settingsDialog') && $('settingsDialog').open) closeDialog($('settingsDialog'));
+        if ($('aiDialog') && $('aiDialog').open) closeDialog($('aiDialog'));
+        openDialog(dlg);
+      }
+      if (status.kind === 'web-checking' && !geoBusy) {
+        // Разрешение уже есть — сразу пробуем получить точку, не дожидаясь нажатия.
+        geoLastRefresh = 0;
+        refreshGeoPosition(false);
+      }
+    };
+    if (delay && delay > 0) geoAskTimer = setTimeout(run, delay);
+    else run();
   }
+  // Прежнее имя функции: теперь это обязательная проверка геолокации при входе.
+  function maybeAskGeoOnEntry(delay) { syncGeoGate(delay == null ? 700 : delay); }
 
   let net = null;
   let netConnected = false;
@@ -3960,6 +4100,8 @@
   window.__paryApplyAppUpdate = applyAppUpdateFromNet;
   window.__paryLoadNews = loadNewsStore;
   window.__paryGeoAskNeeded = geoAskNeeded;
+  window.__paryGeoGateStatus = geoGateStatus;
+  window.__parySyncGeoGate = syncGeoGate;
   window.__parySetSettingsTab = setSettingsTab;
   window.__paryGetSettingsTab = () => settingsTab;
   window.__paryMaybeAskGeoOnEntry = maybeAskGeoOnEntry;
@@ -4112,6 +4254,7 @@
     const dlg = $('registerDialog');
     if (!dlg) return false;
     if (!force && profileComplete()) return false;
+    closeDialog($('geoAskDialog'));
     const p = state.profile || {};
     if ($('regNameInput')) $('regNameInput').value = p.name || '';
     if ($('regGroupInput')) $('regGroupInput').value = p.group || '';
@@ -4179,14 +4322,25 @@
     dlg.addEventListener('click', (e) => {
       if (e.target !== dlg) return;
       if (dlg.id === 'registerDialog' && needsRegistration()) return;
+      if (dlg.id === 'geoAskDialog' && geoAskNeeded()) return;
       closeDialog(dlg);
     });
     dlg.addEventListener('cancel', (e) => {
-      if (dlg.id === 'registerDialog' && needsRegistration()) {
+      if ((dlg.id === 'registerDialog' && needsRegistration()) || (dlg.id === 'geoAskDialog' && geoAskNeeded())) {
         if (e && typeof e.preventDefault === 'function') e.preventDefault();
       }
     });
   });
+  const geoGateDlg = $('geoAskDialog');
+  if (geoGateDlg) {
+    geoGateDlg.addEventListener('close', () => {
+      // Обязательное окно нельзя закрыть, пока геолокация не включена: возвращаем его.
+      if (geoAskNeeded() && !needsRegistration()) {
+        if (geoGateTimer) clearTimeout(geoGateTimer);
+        geoGateTimer = setTimeout(() => { geoGateTimer = null; if (geoAskNeeded() && !needsRegistration()) syncGeoGate(0); }, 0);
+      }
+    });
+  }
   function needsRegistration() {
     return !profileComplete();
   }

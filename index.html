@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=26">
+  <link rel="stylesheet" href="styles.css?v=27">
 </head>
 <body>
   <div class="app" id="app">
@@ -478,18 +478,23 @@
     </form>
   </dialog>
 
-  <!-- ================= ДИАЛОГ: ГЕОЛОКАЦИЯ ПРИ ВХОДЕ ================= -->
-  <dialog id="geoAskDialog" class="sheet geo-ask-sheet" aria-labelledby="geoAskTitle">
-    <div class="sheet-head">
-      <h2 id="geoAskTitle">📍 Геолокация и уведомления о прибытии</h2>
+  <!-- ================= ДИАЛОГ: ОБЯЗАТЕЛЬНАЯ ГЕОЛОКАЦИЯ ПРИ ВХОДЕ ================= -->
+  <!-- Окно нельзя закрыть (нет крестика и кнопки «Позже», Esc и клик по фону игнорируются):
+       без включённой геолокации приложение не работает. -->
+  <dialog id="geoAskDialog" class="sheet geo-gate-sheet" aria-labelledby="geoAskTitle">
+    <div class="geo-gate-head">
+      <div class="register-logo">📍</div>
+      <h2 id="geoAskTitle">Включите геолокацию</h2>
     </div>
     <div class="sheet-body">
-      <p id="geoAskText">Чтобы приложение знало, когда вы рядом с университетом, и автоматически присылало уведомление о прибытии, разрешите доступ к геолокации.</p>
-      <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании» и затем «Разрешить всегда» — так уведомление о прибытии придёт, даже когда приложение закрыто. В браузере уведомление работает, пока приложение открыто.</p>
+      <p id="geoAskText">Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом, а при прибытии приходит отдельное уведомление. Доступ к геолокации обязателен — пока он не выдан, приложение не откроется.</p>
+      <p class="geo-gate-status" id="geoAskError" hidden></p>
+      <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании», затем «Разрешить всегда» — так уведомление о прибытии сработает, даже когда приложение закрыто. В браузере нажмите «Разрешить» в запросе доступа; уведомление о прибытии там работает, пока приложение открыто.</p>
     </div>
-    <div class="sheet-actions">
+    <div class="sheet-actions geo-gate-actions">
       <button type="button" class="btn btn-primary btn-block" id="geoAskAllowBtn">📍 Разрешить геолокацию</button>
-      <button type="button" class="btn btn-outline btn-block" id="geoAskLaterBtn">Позже</button>
+      <button type="button" class="btn btn-outline btn-block" id="geoAskRetryBtn" hidden>🔄 Проверить снова</button>
+      <button type="button" class="btn btn-ghost btn-block" id="geoAskSettingsBtn" hidden>⚙️ Настройки геолокации</button>
     </div>
   </dialog>
 
@@ -620,7 +625,7 @@
 
         <section class="settings-section" id="geoSection">
           <h3>Напоминания возле университета</h3>
-          <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Для этого нужно разрешение на геолокацию (в приложении — «При использовании» и «Всегда», чтобы работало в фоне). При входе приложение само попросит это разрешение.</p>
+          <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Геолокация обязательна: без неё приложение не работает. Нужно разрешение на геолокацию (в приложении — «При использовании» и «Всегда», чтобы работало в фоне) и включённая геолокация в системе. При входе приложение само попросит это разрешение и не откроется, пока оно не выдано.</p>
           <div class="permission-box">
             <span id="geoStatusText">Геолокация: проверяем…</span>
             <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
@@ -742,11 +747,11 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=26" defer></script>
-  <script src="preset.js?v=26" defer></script>
-  <script src="ai-config.js?v=26" defer></script>
-  <script src="admin-config.js?v=26" defer></script>
-  <script src="net.js?v=26" defer></script>
-  <script src="app.js?v=26" defer></script>
+  <script src="vendor/qrcode.js?v=27" defer></script>
+  <script src="preset.js?v=27" defer></script>
+  <script src="ai-config.js?v=27" defer></script>
+  <script src="admin-config.js?v=27" defer></script>
+  <script src="net.js?v=27" defer></script>
+  <script src="app.js?v=27" defer></script>
 </body>
 </html>

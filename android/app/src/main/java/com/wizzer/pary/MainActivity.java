@@ -8,6 +8,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -326,6 +327,14 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private void openLocationSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+        } catch (Exception e) {
+            openAppSettings();
+        }
+    }
+
     private void openAutostartSettings() {
         try {
             Intent intent = new Intent();
@@ -519,9 +528,22 @@ public class MainActivity extends Activity {
                 AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
                 exact = am != null && am.canScheduleExactAlarms();
             }
+            boolean locationOn = true;
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    locationOn = lm.isLocationEnabled();
+                } else {
+                    locationOn = lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                            || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+                }
+            } else {
+                locationOn = false;
+            }
             return "{\"notifications\":" + notifications + ",\"exact\":" + exact
                     + ",\"location\":" + hasLocationPermission()
-                    + ",\"locationBackground\":" + hasBackgroundLocationPermission() + "}";
+                    + ",\"locationBackground\":" + hasBackgroundLocationPermission()
+                    + ",\"locationOn\":" + locationOn + "}";
         }
 
         @JavascriptInterface
@@ -546,6 +568,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openAppSettings() {
             runOnUiThread(MainActivity.this::openAppSettings);
+        }
+
+        @JavascriptInterface
+        public void openLocationSettings() {
+            runOnUiThread(MainActivity.this::openLocationSettings);
         }
 
         @JavascriptInterface

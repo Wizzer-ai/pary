@@ -752,6 +752,29 @@ dialog.sheet-wide { width: min(96vw, 640px); }
 }
 .register-head h2 { font-size: 21px; letter-spacing: -0.02em; }
 .register-sheet .sheet-actions .btn { width: 100%; }
+/* Обязательное окно геолокации при входе */
+.geo-gate-sheet { width: min(94vw, 440px); }
+.geo-gate-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 22px 20px 6px;
+}
+.geo-gate-head h2 { font-size: 20px; letter-spacing: -0.02em; }
+.geo-gate-sheet .sheet-body p { margin: 0; line-height: 1.5; }
+.geo-gate-status {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-weak);
+  color: var(--warning);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.geo-gate-status.bad { background: var(--danger-weak); color: var(--danger); }
+.geo-gate-actions { flex-direction: column; }
+.geo-gate-actions .btn { width: 100%; }
 .sheet-head {
   display: flex;
   align-items: center;
