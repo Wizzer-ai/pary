@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=27">
+  <link rel="stylesheet" href="styles.css?v=28">
 </head>
 <body>
   <div class="app" id="app">
@@ -675,7 +675,7 @@
             <span id="aiKeyLabel">API-ключ Google AI Studio</span>
             <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
           </label>
-          <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство; при желании ключ можно заменить другим.</p>
+          <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство на каждый ключ: если общих ключей несколько, лимит растёт пропорционально. При желании ключ можно заменить другим.</p>
           <div class="ai-key-actions">
             <button type="button" class="btn btn-primary btn-sm" id="aiSaveKeyBtn">💾 Сохранить ключ</button>
             <button type="button" class="btn btn-ghost btn-sm" id="aiClearKeyBtn">Удалить</button>
@@ -693,7 +693,7 @@
           <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
           <p class="muted small" id="aiSharedNote" hidden></p>
           <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
-          <p class="muted small">На ИИ-помощника действует общий лимит — 7 запросов в день на устройство. Ключ не попадает в экспорт и шаринг. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
+          <p class="muted small">На ИИ-помощника действует общий лимит — 7 запросов в день на устройство на каждый ключ (несколько общих ключей увеличивают лимит). Ключ не попадает в экспорт и шаринг. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
         </section>
       </div>
 
@@ -747,11 +747,11 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=27" defer></script>
-  <script src="preset.js?v=27" defer></script>
-  <script src="ai-config.js?v=27" defer></script>
-  <script src="admin-config.js?v=27" defer></script>
-  <script src="net.js?v=27" defer></script>
-  <script src="app.js?v=27" defer></script>
+  <script src="vendor/qrcode.js?v=28" defer></script>
+  <script src="preset.js?v=28" defer></script>
+  <script src="ai-config.js?v=28" defer></script>
+  <script src="admin-config.js?v=28" defer></script>
+  <script src="net.js?v=28" defer></script>
+  <script src="app.js?v=28" defer></script>
 </body>
 </html>

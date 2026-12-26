@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-26.27';
+  const WEB_BUILD = '2026-12-26.28';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -2391,35 +2391,156 @@
   let aiPending = null;
   let aiBusy = false;
 
-  // Общий ключ и лимит на устройство (конфиг ai-config.js, который лежит рядом с сайтом).
-  // Ключ, добавленный в настройках, публикуется в общей сети и становится общим
-  // для всех устройств; лимит един для любого ключа — 7 запросов в день на устройство.
+  // Общий пул ключей и лимит на устройство (конфиг ai-config.js, который лежит рядом с сайтом).
+  // В пул входят все встроенные ключи (sharedKeys / устаревшее sharedKey) и ключ,
+  // добавленный в настройках (он публикуется в общей сети и становится общим для всех
+  // устройств). Запросы распределяются между ключами по кругу, а при 429/401/403
+  // автоматически пробуется следующий ключ. Лимит на устройство — dailyLimit (7)
+  // на каждый ключ пула; на каждый встроенный ключ — totalDailyLimit (350) примерно
+  // на users (50) человек.
   const AI_USAGE_KEY = 'pary.ai.usage.v1';
   const AI_SHARED_KEY = 'pary.ai.shared.v1';
+  const AI_KEYSTATE_KEY = 'pary.ai.keystate.v1';
+  const AI_KEY_COOLDOWN_MS = 65 * 1000;
   function aiSharedConfig() {
     const cfg = window.PARY_AI_CONFIG;
     return cfg && typeof cfg === 'object' ? cfg : {};
   }
+  function aiKeyValid(key) {
+    return typeof key === 'string' && key.length >= 8 && key.length <= 200 && !/\s/.test(key);
+  }
+  function aiSharedKeys() {
+    const cfg = aiSharedConfig();
+    const out = [];
+    const add = (k) => {
+      const v = String(k == null ? '' : k).trim();
+      if (aiKeyValid(v) && out.indexOf(v) < 0) out.push(v);
+    };
+    if (Array.isArray(cfg.sharedKeys)) cfg.sharedKeys.forEach(add);
+    add(cfg.sharedKey);
+    return out;
+  }
+  // Старое имя: первый встроенный ключ.
   function aiSharedKey() {
-    return String(aiSharedConfig().sharedKey || '').trim();
+    const keys = aiSharedKeys();
+    return keys.length ? keys[0] : '';
   }
   function aiStoredKey() {
     return String(aiConfig.key || '').trim();
   }
+  // Весь пул ключей: сначала ключ из настроек (если есть), затем встроенные, без повторов.
+  function aiPoolKeys() {
+    const out = [];
+    const add = (k) => {
+      const v = String(k == null ? '' : k).trim();
+      if (aiKeyValid(v) && out.indexOf(v) < 0) out.push(v);
+    };
+    add(aiStoredKey());
+    aiSharedKeys().forEach(add);
+    return out;
+  }
+  function aiKeyCount() { return aiPoolKeys().length; }
+  function aiKeysWord(n) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return 'ключей';
+    if (b === 1) return 'ключ';
+    if (b >= 2 && b <= 4) return 'ключа';
+    return 'ключей';
+  }
   function aiUsingShared() {
-    // Встроенный ключ из ai-config.js (своя модель и лимит из конфига).
-    return !aiStoredKey() && !!aiSharedKey();
+    // Только встроенные ключи из ai-config.js (своя модель и лимит из конфига).
+    return !aiStoredKey() && aiSharedKeys().length > 0;
   }
   function aiEffectiveKey() {
-    return aiStoredKey() || aiSharedKey();
+    const keys = aiPoolKeys();
+    return keys.length ? keys[0] : '';
   }
   function aiEffectiveModel() {
     if (aiUsingShared()) return normalizeAiModel(aiSharedConfig().model || AI_DEFAULT_MODEL);
     return normalizeAiModel(aiConfig.model);
   }
-  function aiDailyLimit() {
+  function aiBaseDailyLimit() {
     const n = parseInt(aiSharedConfig().dailyLimit, 10);
     return Number.isFinite(n) && n > 0 ? n : 7;
+  }
+  function aiDailyLimit() {
+    return aiBaseDailyLimit() * Math.max(1, aiKeyCount());
+  }
+  function aiPoolUsers() {
+    const users = parseInt(aiSharedConfig().users, 10);
+    const base = Number.isFinite(users) && users > 0 ? users : 50;
+    return base * Math.max(1, aiKeyCount());
+  }
+  function aiPoolTotalLimit() {
+    const total = parseInt(aiSharedConfig().totalDailyLimit, 10);
+    const base = Number.isFinite(total) && total > 0 ? total : 350;
+    return base * Math.max(1, aiKeyCount());
+  }
+  function aiKeyId(key) {
+    let h = 5381;
+    const str = String(key || '');
+    for (let i = 0; i < str.length; i++) h = ((h * 33) ^ str.charCodeAt(i)) >>> 0;
+    return 'k' + h.toString(36);
+  }
+  function aiLoadKeyState() {
+    try {
+      const obj = JSON.parse(localStorage.getItem(AI_KEYSTATE_KEY) || '{}');
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : {};
+    } catch (e) { return {}; }
+  }
+  function aiSaveKeyState(st) {
+    try { localStorage.setItem(AI_KEYSTATE_KEY, JSON.stringify(st)); } catch (e) {}
+  }
+  function aiNextQuotaResetMs() {
+    try {
+      const now = new Date();
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles', hourCycle: 'h23',
+        year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+      }).formatToParts(now);
+      const get = (t) => { const p = parts.find((x) => x.type === t); return p ? Number(p.value) : 0; };
+      const pacificAsUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+      const offset = pacificAsUtc - now.getTime();
+      return Date.UTC(get('year'), get('month') - 1, get('day') + 1, 0, 0, 0) - offset;
+    } catch (e) { return Date.now() + 12 * 3600 * 1000; }
+  }
+  // Ключ временно уходит в конец очереди: при 429 — на минуту (или до полуночи
+  // по Калифорнии, если исчерпан дневной лимит), при 401/403 — до конца дня.
+  function aiMarkKey(key, status, data) {
+    const id = aiKeyId(key);
+    const st = aiLoadKeyState();
+    let until;
+    if (status === 401 || status === 403) {
+      until = aiNextQuotaResetMs();
+    } else {
+      let detail = '';
+      try { detail = data && data.error && data.error.message ? String(data.error.message) : ''; } catch (e) {}
+      until = /per\s*day|perday|daily|requests?\s+per\s+day/i.test(detail)
+        ? aiNextQuotaResetMs()
+        : Date.now() + AI_KEY_COOLDOWN_MS;
+    }
+    st[id] = { until };
+    aiSaveKeyState(st);
+  }
+  // Порядок ключей: на разных устройствах и при каждом следующем запросе старт
+  // сдвигается (нагрузка распределяется равномерно), «остывшие» ключи — в конце.
+  function aiCandidateKeys() {
+    const pool = aiPoolKeys();
+    if (pool.length <= 1) return pool;
+    const st = aiLoadKeyState();
+    const now = Date.now();
+    const seedStr = String(getDeviceId() || '') + '|' + aiQuotaDay();
+    let h = 0;
+    for (let i = 0; i < seedStr.length; i++) h = (h * 31 + seedStr.charCodeAt(i)) >>> 0;
+    const start = (h + aiLoadUsage().count) % pool.length;
+    const ordered = pool.slice(start).concat(pool.slice(0, start));
+    const fresh = [], cooling = [];
+    ordered.forEach((k) => {
+      const rec = st[aiKeyId(k)];
+      if (rec && Number(rec.until) > now) cooling.push(k);
+      else fresh.push(k);
+    });
+    return fresh.concat(cooling);
   }
   function loadSharedAiState() {
     try {
@@ -2584,6 +2705,8 @@
     const limit = aiDailyLimit();
     const remaining = aiRemaining();
     const resetAt = aiNextResetLabel();
+    const keyCount = aiKeyCount();
+    const sharedCount = aiSharedKeys().length;
     const keyInput = $('aiKeyInput');
     if (keyInput && keyInput.value !== custom) keyInput.value = custom;
     const sel = $('aiModelSelect');
@@ -2606,8 +2729,11 @@
           : 'Ключ сохранён и общий для всех устройств. Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
         status.className = 'muted small' + (remaining > 0 ? '' : ' native-warn');
       } else if (shared) {
+        const sharedTitle = sharedCount > 1
+          ? 'Общий пул из ' + sharedCount + ' ключей подключён.'
+          : 'Общий ключ подключён.';
         status.textContent = remaining > 0
-          ? 'Общий ключ подключён. Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
+          ? sharedTitle + ' Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
             (resetAt ? ' (сброс в ' + resetAt + ')' : '') + '.'
           : 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
         status.className = 'muted small' + (remaining > 0 ? '' : ' native-warn');
@@ -2618,15 +2744,20 @@
     }
     const sharedNote = $('aiSharedNote');
     if (sharedNote) {
-      const cfg = aiSharedConfig();
-      const users = parseInt(cfg.users, 10);
-      const total = parseInt(cfg.totalDailyLimit, 10) || 350;
+      const users = aiPoolUsers();
+      const total = aiPoolTotalLimit();
       sharedNote.hidden = !hasKey;
-      sharedNote.textContent = hasKey
-        ? 'Общий ключ: ' + limit + ' запросов в день на устройство' +
-          (Number.isFinite(users) && users > 0 ? ' — хватает примерно на ' + users + ' человек' : '') +
-          ' (всего до ' + total + ' запросов/день). Ключ, добавленный в настройках, становится общим для всех устройств.'
-        : '';
+      if (!hasKey) {
+        sharedNote.textContent = '';
+      } else if (keyCount > 1) {
+        sharedNote.textContent = 'Ключей в общем пуле: ' + keyCount + '. Лимит: ' + limit + ' запросов в день на устройство (' +
+          aiBaseDailyLimit() + ' на каждый ключ) — хватает примерно на ' + users + ' человек (всего до ' + total +
+          ' запросов/день). Запросы распределяются между ключами автоматически. Ключ, добавленный в настройках, становится общим для всех устройств.';
+      } else {
+        sharedNote.textContent = 'Общий ключ: ' + limit + ' запросов в день на устройство' +
+          ' — хватает примерно на ' + users + ' человек' +
+          ' (всего до ' + total + ' запросов/день). Ключ, добавленный в настройках, становится общим для всех устройств.';
+      }
     }
     const dialogStatus = $('aiStatus');
     if (dialogStatus && !aiBusy) {
@@ -2636,8 +2767,11 @@
           : 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
         dialogStatus.className = 'ai-status ' + (remaining > 0 ? 'ok' : 'warn');
       } else if (shared) {
+        const sharedTitle = sharedCount > 1
+          ? 'Общий пул Gemini (' + sharedCount + ' ' + aiKeysWord(sharedCount) + ').'
+          : 'Общий ключ Gemini.';
         dialogStatus.textContent = remaining > 0
-          ? 'Общий ключ Gemini. Осталось сегодня: ' + remaining + ' из ' + limit + '.'
+          ? sharedTitle + ' Осталось сегодня: ' + remaining + ' из ' + limit + '.'
           : 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
         dialogStatus.className = 'ai-status ' + (remaining > 0 ? 'ok' : 'warn');
       } else {
@@ -2860,41 +2994,57 @@
       }
     };
     const model = encodeURIComponent(aiEffectiveModel());
-    let res;
-    try {
-      res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': aiEffectiveKey()
-        },
-        body: JSON.stringify(body)
-      });
-    } catch (e) {
-      const netErr = new Error('Нет связи с Gemini. Проверьте интернет и попробуйте ещё раз.');
-      netErr.network = true;
-      throw netErr;
-    }
-    let data = null;
-    try { data = await res.json(); } catch (e) { /* ignore */ }
-    if (!res.ok) {
-      if (res.status === 429) {
-        throw new Error('Общий лимит Gemini исчерпан или слишком много запросов в минуту. Попробуйте позже.');
+    const url = 'https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent';
+    const keys = aiCandidateKeys();
+    if (!keys.length) throw new Error('Ключ не указан. Укажите API-ключ Gemini в настройках.');
+    let lastQuota = false;
+    let lastAuth = false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      let res;
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': key
+          },
+          body: JSON.stringify(body)
+        });
+      } catch (e) {
+        const netErr = new Error('Нет связи с Gemini. Проверьте интернет и попробуйте ещё раз.');
+        netErr.network = true;
+        throw netErr;
       }
-      throw new Error(aiHttpError(res.status, data));
+      let data = null;
+      try { data = await res.json(); } catch (e) { /* ignore */ }
+      if (!res.ok) {
+        // 429 — ключ упёрся в лимит, 401/403 — ключ не подошёл: пробуем следующий ключ пула.
+        if (res.status === 429 || res.status === 401 || res.status === 403) {
+          aiMarkKey(key, res.status, data);
+          if (res.status === 429) lastQuota = true; else lastAuth = true;
+          continue;
+        }
+        throw new Error(aiHttpError(res.status, data));
+      }
+      const cand = data && data.candidates && data.candidates[0];
+      if (!cand) {
+        const blocked = data && data.promptFeedback && data.promptFeedback.blockReason;
+        throw new Error(blocked ? 'Gemini заблокировал запрос: ' + blocked : 'Gemini не вернул ответ');
+      }
+      if (cand.finishReason && !['STOP', 'MAX_TOKENS'].includes(cand.finishReason)) {
+        throw new Error('Gemini остановил ответ: ' + cand.finishReason);
+      }
+      const text = (cand.content && cand.content.parts ? cand.content.parts : [])
+        .map((p) => p.text || '').join('').trim();
+      if (!text) throw new Error('Пустой ответ Gemini');
+      return parseAiJson(text);
     }
-    const cand = data && data.candidates && data.candidates[0];
-    if (!cand) {
-      const blocked = data && data.promptFeedback && data.promptFeedback.blockReason;
-      throw new Error(blocked ? 'Gemini заблокировал запрос: ' + blocked : 'Gemini не вернул ответ');
+    if (lastQuota) {
+      throw new Error('Общий лимит Gemini исчерпан или слишком много запросов в минуту. Попробуйте позже.');
     }
-    if (cand.finishReason && !['STOP', 'MAX_TOKENS'].includes(cand.finishReason)) {
-      throw new Error('Gemini остановил ответ: ' + cand.finishReason);
-    }
-    const text = (cand.content && cand.content.parts ? cand.content.parts : [])
-      .map((p) => p.text || '').join('').trim();
-    if (!text) throw new Error('Пустой ответ Gemini');
-    return parseAiJson(text);
+    if (lastAuth) throw new Error(aiHttpError(401, null));
+    throw new Error('Gemini не вернул ответ');
   }
   function aiNormalizeResult(data) {
     if (!data || typeof data !== 'object' || !Array.isArray(data.classes)) return null;
@@ -3048,7 +3198,7 @@
     const resultBox = $('aiResult');
     if (resultBox) resultBox.hidden = true;
     aiChatPush('user', (aiFile ? '📎 ' + aiFile.name + '\n' : '') + task);
-    // Лимит единый для любого ключа: расходуем запрос до отправки.
+    // Лимит на устройство — 7 запросов в день на каждый ключ пула: расходуем запрос до отправки.
     const usage = aiLoadUsage();
     usage.count += 1;
     const usageDay = usage.day;

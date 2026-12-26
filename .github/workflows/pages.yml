@@ -38,6 +38,22 @@ jobs:
       - name: Prepare site
         env:
           GEMINI_SHARED_KEY: ${{ secrets.GEMINI_SHARED_KEY }}
+          GEMINI_SHARED_KEYS: ${{ secrets.GEMINI_SHARED_KEYS }}
+          GEMINI_SHARED_KEY_2: ${{ secrets.GEMINI_SHARED_KEY_2 }}
+          GEMINI_SHARED_KEY_3: ${{ secrets.GEMINI_SHARED_KEY_3 }}
+          GEMINI_SHARED_KEY_4: ${{ secrets.GEMINI_SHARED_KEY_4 }}
+          GEMINI_SHARED_KEY_5: ${{ secrets.GEMINI_SHARED_KEY_5 }}
+          GEMINI_SHARED_KEY_6: ${{ secrets.GEMINI_SHARED_KEY_6 }}
+          GEMINI_SHARED_KEY_7: ${{ secrets.GEMINI_SHARED_KEY_7 }}
+          GEMINI_SHARED_KEY_8: ${{ secrets.GEMINI_SHARED_KEY_8 }}
+          GEMINI_SHARED_KEY_9: ${{ secrets.GEMINI_SHARED_KEY_9 }}
+          GEMINI_SHARED_KEY_10: ${{ secrets.GEMINI_SHARED_KEY_10 }}
+          GEMINI_SHARED_KEY_11: ${{ secrets.GEMINI_SHARED_KEY_11 }}
+          GEMINI_SHARED_KEY_12: ${{ secrets.GEMINI_SHARED_KEY_12 }}
+          GEMINI_SHARED_KEY_13: ${{ secrets.GEMINI_SHARED_KEY_13 }}
+          GEMINI_SHARED_KEY_14: ${{ secrets.GEMINI_SHARED_KEY_14 }}
+          GEMINI_SHARED_KEY_15: ${{ secrets.GEMINI_SHARED_KEY_15 }}
+          GEMINI_SHARED_KEY_16: ${{ secrets.GEMINI_SHARED_KEY_16 }}
           PARY_NET_ROOM: ${{ secrets.PARY_NET_ROOM }}
           PARY_ADMIN_PIN_HASH: ${{ secrets.PARY_ADMIN_PIN_HASH }}
         run: |
@@ -47,14 +63,31 @@ jobs:
           cp -r vendor icons apk _site/
           python3 - <<'PY'
           import os, pathlib, re
-          key = os.environ.get('GEMINI_SHARED_KEY', '').strip()
+          import json
+          # Несколько общих ключей Gemini: GEMINI_SHARED_KEY, GEMINI_SHARED_KEY_2 … _16
+          # и/или GEMINI_SHARED_KEYS (через запятую, пробел или перенос строки).
+          raw_keys = [os.environ.get('GEMINI_SHARED_KEY', '')]
+          for i in range(2, 17):
+              raw_keys.append(os.environ.get('GEMINI_SHARED_KEY_%d' % i, ''))
+          raw_keys += re.split(r'[\s,;]+', os.environ.get('GEMINI_SHARED_KEYS', ''))
+          keys = []
+          for k in raw_keys:
+              k = (k or '').strip()
+              if re.match(r'^[A-Za-z0-9_-]{8,200}$', k) and k not in keys:
+                  keys.append(k)
           p = pathlib.Path('_site/ai-config.js')
           s = p.read_text(encoding='utf-8')
-          s2, n = re.subn(r"sharedKey: '[^']*'", "sharedKey: '" + key + "'", s, count=1)
+          s2, n = re.subn(r"sharedKeys: \[[^\]]*\]", lambda m: "sharedKeys: " + json.dumps(keys), s, count=1)
           if n != 1:
+              raise SystemExit('sharedKeys not found in ai-config.js')
+          # Старое поле sharedKey — первый ключ пула: уже открытые вкладки со старым app.js
+          # продолжают работать, пока не обновятся до новой версии интерфейса.
+          first = keys[0] if keys else ''
+          s3, n2 = re.subn(r"sharedKey: '[^']*'", "sharedKey: '" + first + "'", s2, count=1)
+          if n2 != 1:
               raise SystemExit('sharedKey not found in ai-config.js')
-          p.write_text(s2, encoding='utf-8')
-          print('ai-config.js prepared, shared key present:', bool(key))
+          p.write_text(s3, encoding='utf-8')
+          print('ai-config.js prepared, shared keys:', len(keys))
 
           room = os.environ.get('PARY_NET_ROOM', '').strip()
           pin_hash = os.environ.get('PARY_ADMIN_PIN_HASH', '').strip().lower()
