@@ -73,7 +73,8 @@ jobs:
           keys = []
           for k in raw_keys:
               k = (k or '').strip()
-              if re.match(r'^[A-Za-z0-9_-]{8,200}$', k) and k not in keys:
+              # Тот же формат, что проверяет приложение: 8–200 символов без пробелов.
+              if 8 <= len(k) <= 200 and not re.search(r'\s', k) and k not in keys:
                   keys.append(k)
           p = pathlib.Path('_site/ai-config.js')
           s = p.read_text(encoding='utf-8')
@@ -83,7 +84,8 @@ jobs:
           # Старое поле sharedKey — первый ключ пула: уже открытые вкладки со старым app.js
           # продолжают работать, пока не обновятся до новой версии интерфейса.
           first = keys[0] if keys else ''
-          s3, n2 = re.subn(r"sharedKey: '[^']*'", "sharedKey: '" + first + "'", s2, count=1)
+          first_js = first.replace('\\', '\\\\').replace("'", "\\'")
+          s3, n2 = re.subn(r"sharedKey: '[^']*'", lambda m: "sharedKey: '" + first_js + "'", s2, count=1)
           if n2 != 1:
               raise SystemExit('sharedKey not found in ai-config.js')
           p.write_text(s3, encoding='utf-8')
