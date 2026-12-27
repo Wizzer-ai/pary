@@ -1273,3 +1273,197 @@ dialog.sheet-wide { width: min(96vw, 640px); }
 .ai-change.del { border-left: 3px solid var(--danger); }
 .ai-change.edit { border-left: 3px solid var(--warning); }
 .ai-result .check-row { font-size: 13px; }
+
+/* ================= Карта друзей ================= */
+.news-icon-btn { position: relative; }
+.news-icon-btn .nav-badge {
+  top: -3px;
+  right: -3px;
+  left: auto;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.map-share {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.map-share-label { font-size: 13px; font-weight: 700; color: var(--muted); }
+.map-share-row { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
+.map-share-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--surface-2);
+  font-size: 12.5px;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+}
+.map-share-row .btn { flex: 0 0 auto; }
+
+.friends-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 12px;
+  min-width: 0;
+}
+.friends-map-wrap { position: relative; }
+.friends-map {
+  width: 100%;
+  height: 420px;
+  min-height: 320px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  background-color: #dbe4ee;
+  background-image:
+    radial-gradient(circle at 20% 25%, rgba(255, 255, 255, 0.55) 0 2px, transparent 3px),
+    linear-gradient(rgba(79, 70, 229, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(79, 70, 229, 0.07) 1px, transparent 1px);
+  background-size: 64px 64px, 32px 32px, 32px 32px;
+  font-family: var(--font);
+  z-index: 0;
+}
+@media (max-width: 560px) {
+  .friends-map { height: 350px; min-height: 290px; }
+}
+.friends-map-fallback {
+  min-height: 150px;
+  border-radius: var(--radius-sm);
+  border: 1px dashed var(--border);
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.friends-map-fallback strong { color: var(--text); font-size: 15px; }
+.friends-map-toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.map-share-toggle { font-size: 13.5px; align-items: flex-start; }
+.map-share-toggle input { margin-top: 2px; }
+
+.friends-map-marker { background: transparent; border: 0; }
+.friends-map-pin {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #2563eb;
+  color: #fff;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(10, 20, 40, 0.35);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  box-sizing: border-box;
+}
+.friends-map-pin > span { display: block; font-size: 12px; line-height: 1; }
+.friends-map-pin.is-me { background: var(--primary); box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 30%, transparent), 0 2px 8px rgba(10, 20, 40, 0.35); }
+.friends-map-pin.is-inside { background: #0f9d58; }
+.friends-map-pin.is-outside { background: #2563eb; }
+.friends-map-pin.is-stale { background: #6b7280; opacity: 0.85; }
+.friends-map-uni { background: transparent; border: 0; }
+.friends-map-uni-pin {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary);
+  border: 2px solid #fff;
+  box-shadow: 0 2px 10px rgba(10, 20, 40, 0.4);
+  font-size: 15px;
+  box-sizing: border-box;
+}
+.friends-map-city {
+  background: #475569;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgba(10, 20, 40, 0.35);
+  box-sizing: border-box;
+  padding: 0;
+}
+.friends-map-city-tip {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #334155;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.9), 0 0 4px rgba(255, 255, 255, 0.9);
+  padding: 0;
+}
+.friends-map-city-tip::before { display: none; }
+.friends-map .leaflet-control-attribution { font-size: 10px; }
+.friends-map .leaflet-popup-content { margin: 10px 12px; font-family: var(--font); font-size: 12.5px; line-height: 1.45; }
+.friends-map-popup { display: flex; flex-direction: column; gap: 2px; }
+.friends-map-popup strong { font-size: 14px; }
+.friends-map-you { font-size: 11px; font-weight: 700; color: var(--primary); }
+.friends-map-popup a { color: var(--primary); font-weight: 700; }
+.friends-map .leaflet-tooltip { font-family: var(--font); font-size: 12px; font-weight: 700; }
+
+.friends-map-list { display: flex; flex-direction: column; gap: 10px; }
+.map-person-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.map-person-card.is-me { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+.map-person-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.map-person-head strong { font-size: 14.5px; line-height: 1.3; overflow-wrap: anywhere; }
+.map-person-badges { display: flex; flex-wrap: wrap; gap: 5px; }
+.map-person-pos { margin: 0; overflow-wrap: anywhere; }
+.map-person-card .card-actions { margin-top: 2px; }
+.map-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.map-chip.is-online { background: var(--success-weak); border-color: transparent; color: var(--success); }
+.map-chip.is-near { background: var(--primary-weak); border-color: transparent; color: var(--primary-weak-text); }
+
+@media (prefers-color-scheme: dark) {
+  .friends-map { background-color: #1a2230; }
+  .friends-map .leaflet-tile-pane { filter: brightness(0.82) contrast(1.05) saturate(0.9); }
+  .friends-map-city-tip { color: #e2e8f0; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8), 0 0 4px rgba(0, 0, 0, 0.8); }
+  .friends-map-popup a { color: var(--primary); }
+}

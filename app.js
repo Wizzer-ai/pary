@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-27.32';
+  const WEB_BUILD = '2026-12-27.33';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -304,11 +304,46 @@
   const ARRIVAL_COOLDOWN_MS = 20 * 60 * 1000;
   const ARRIVAL_EXIT_MARGIN_M = 50;
 
+  // Ссылка на карту: ?map=<room>#map открывает раздел «Карта» и подключает
+  // устройство к той же комнате сети, даже если локальная настройка другая.
+  function sanitizeMapRoom(value) {
+    const v = String(value || '').trim();
+    return /^[A-Za-z0-9_-]{4,80}$/.test(v) ? v : '';
+  }
+  function readMapParamFromUrl() {
+    const href = (typeof location !== 'undefined' && location && location.href) ? String(location.href) : '';
+    const query = href.split('#')[0].split('?')[1] || '';
+    if (!query) return null;
+    let found = null;
+    query.split('&').forEach((pair) => {
+      if (!pair) return;
+      const idx = pair.indexOf('=');
+      const rawKey = idx >= 0 ? pair.slice(0, idx) : pair;
+      const rawVal = idx >= 0 ? pair.slice(idx + 1) : '';
+      try {
+        if (decodeURIComponent(rawKey.replace(/\+/g, ' ')) === 'map') {
+          found = decodeURIComponent(rawVal.replace(/\+/g, ' '));
+        }
+      } catch (e) {}
+    });
+    return found;
+  }
+  const mapUrlParam = readMapParamFromUrl();
+  let mapInviteRoom = mapUrlParam !== null ? sanitizeMapRoom(mapUrlParam) : '';
+  function mapOpenFromUrl() {
+    if (mapUrlParam !== null) return true;
+    try {
+      const h = String(location.hash || '');
+      return h === '#map' || h.startsWith('#map?') || h.startsWith('#map&');
+    } catch (e) { return false; }
+  }
+
   function netConfig() {
     const c = window.PARY_NET_CONFIG;
     return c && typeof c === 'object' ? c : null;
   }
   function netRoom() {
+    if (mapInviteRoom) return mapInviteRoom;
     const c = netConfig();
     return c ? String(c.room || '').trim() : '';
   }
@@ -490,7 +525,10 @@
     try { localStorage.setItem(SHARE_KEY, geoShare ? '1' : '0'); } catch (e) {}
     const cb = $('geoShareToggle');
     if (cb) cb.checked = geoShare;
+    const mc = $('mapShareToggle');
+    if (mc) mc.checked = geoShare;
     updateGeoUI();
+    scheduleFriendsMapRender();
     scheduleNetPublish();
   }
   // Разрешение на геолокацию: в APK спрашиваем у Android (getStatus), в браузере — у Permissions API.
@@ -598,6 +636,7 @@
     try { localStorage.setItem(POS_KEY, JSON.stringify(lastPos)); } catch (e) {}
     handleGeoArrival();
     updateGeoUI();
+    scheduleFriendsMapRender();
     scheduleNetPublish();
     syncGeoGate(0);
     if (wasManual) {
@@ -620,6 +659,7 @@
     geoManualPending = false;
     if (code === 'permission' && geoNativeGranted() !== true) geoPermState = 'denied';
     updateGeoUI();
+    scheduleFriendsMapRender();
     scheduleNetPublish();
     syncGeoGate(0);
     if (wasManual) showToast(code === 'permission' ? 'Разрешите доступ к геолокации в настройках' : 'Не удалось определить местоположение');
@@ -670,6 +710,14 @@
       shareToggle.checked = geoShare;
       shareToggle.addEventListener('change', () => {
         setGeoShare(!!shareToggle.checked);
+        if (geoShare) maybeRefreshGeo();
+      });
+    }
+    const mapShareToggle = $('mapShareToggle');
+    if (mapShareToggle) {
+      mapShareToggle.checked = geoShare;
+      mapShareToggle.addEventListener('change', () => {
+        setGeoShare(!!mapShareToggle.checked);
         if (geoShare) maybeRefreshGeo();
       });
     }
@@ -1009,6 +1057,7 @@
       onAiKey: (msg) => { applySharedAiKeyFromNet(msg); },
       onNews: (msg) => { applyNewsFromNet(msg); },
       onUpdate: (msg) => { applyAppUpdateFromNet(msg); },
+      onPeer: (snap) => { applyPeerFromNet(snap); },
       onPing: () => { publishNetSnapshot(); },
       onStatus: (st) => {
         netConnected = !!(st && st.connected);
@@ -1171,6 +1220,510 @@
     }).join('');
   }
 
+  // ---------------- Карта друзей (раздел «Карта») ----------------
+  // В разделе «Карта» показываются устройства из общей комнаты сети, у которых
+  // включён показ местоположения (geo.share). Своя точка видна, только пока
+  // включён тот же переключатель. Ссылка на карту открывает раздел и комнату.
+  const FRIENDS_MAP_CENTER = { lat: 40.8447, lon: 69.5983, zoom: 13 };
+  const FRIENDS_MAP_STALE_MS = 30 * 60 * 1000;
+  const FRIENDS_ONLINE_MS = 3 * 60 * 1000;
+  const friends = new Map(); // deviceId -> последний снимок устройства из сети
+  let friendsMap = null;
+  let friendsOverlayLayer = null;
+  let friendsMarkersLayer = null;
+  let friendsMapMarkers = new Map();
+  let friendsMapSig = '';
+  let friendsMapTileFailed = false;
+  let friendsMapTileLoaded = false;
+  let friendsMapRenderTimer = null;
+
+  function friendShareOn(g) {
+    if (!g || typeof g !== 'object') return false;
+    if (g.share !== undefined) return g.share !== false;
+    return g.enabled !== false;
+  }
+  function friendGeoNoPointReason(g) {
+    if (!g || typeof g !== 'object') return 'нет данных о геолокации';
+    if (g.perm === 'denied' || g.perm === 'prompt' || g.permGranted === false) return 'нет разрешения на геолокацию';
+    if (g.lastError && g.lastError.text) return 'ошибка: ' + String(g.lastError.text).slice(0, 80);
+    if (g.permGranted === true) return 'разрешение есть, точка ещё не получена';
+    return 'точка ещё не определялась';
+  }
+  function readFriendGeoPoint(g) {
+    if (!g || typeof g !== 'object') return null;
+    const rawLat = g.lastLat, rawLon = g.lastLon;
+    if (rawLat === null || rawLat === undefined || rawLat === '' || rawLon === null || rawLon === undefined || rawLon === '') return null;
+    const lat = Number(rawLat), lon = Number(rawLon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) return null;
+    if (Math.abs(lat) < 1e-9 && Math.abs(lon) < 1e-9) return null;
+    return { lat: Math.round(lat * 1e6) / 1e6, lon: Math.round(lon * 1e6) / 1e6 };
+  }
+  function friendAgoText(ts, now) {
+    if (!ts) return 'нет данных';
+    const sec = Math.max(0, Math.round(((now || Date.now()) - ts) / 1000));
+    if (sec < 60) return 'только что';
+    const min = Math.round(sec / 60);
+    if (min < 60) return min + ' ' + plural(min, ['минуту', 'минуты', 'минут']) + ' назад';
+    const hrs = Math.round(min / 60);
+    if (hrs < 24) return hrs + ' ' + plural(hrs, ['час', 'часа', 'часов']) + ' назад';
+    const days = Math.round(hrs / 24);
+    if (days < 30) return days + ' ' + plural(days, ['день', 'дня', 'дней']) + ' назад';
+    try { return new Date(ts).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' }); } catch (e) { return ''; }
+  }
+  function friendDistanceMeters(lat1, lon1, lat2, lon2) {
+    const a = [lat1, lon1, lat2, lon2].map(Number);
+    if (!a.every(Number.isFinite)) return null;
+    const R = 6371000;
+    const toRad = (x) => x * Math.PI / 180;
+    const dLat = toRad(a[2] - a[0]);
+    const dLon = toRad(a[3] - a[1]);
+    const s1 = Math.sin(dLat / 2), s2 = Math.sin(dLon / 2);
+    const h = s1 * s1 + Math.cos(toRad(a[0])) * Math.cos(toRad(a[2])) * s2 * s2;
+    return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
+  }
+  function friendDistText(d) {
+    if (d == null || !Number.isFinite(Number(d))) return '';
+    const m = Number(d);
+    return m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' км' : m + ' м';
+  }
+  function applyPeerFromNet(snap) {
+    if (!snap || typeof snap !== 'object' || (snap.v !== undefined && snap.v !== 1)) return false;
+    const id = String(snap.deviceId || '').slice(0, 64);
+    if (!id || id === getDeviceId()) return false;
+    const prev = friends.get(id);
+    if (prev && (Number(prev.updatedAt) || 0) > (Number(snap.updatedAt) || 0)) return false;
+    friends.set(id, snap);
+    scheduleFriendsMapRender();
+    return true;
+  }
+  function friendsMapDevices(now) {
+    const ts = Number(now) || Date.now();
+    const hasGeoZone = geoConfig.lat !== null && geoConfig.lat !== undefined && geoConfig.lon !== null && geoConfig.lon !== undefined;
+    const myId = getDeviceId();
+    const myPerm = geoEffectiveState();
+    const selfGeo = {
+      enabled: !!geoConfig.enabled,
+      share: !!geoShare,
+      lastLat: lastPos && geoShare ? lastPos.lat : undefined,
+      lastLon: lastPos && geoShare ? lastPos.lon : undefined,
+      lastAt: lastPos && geoShare ? lastPos.at : undefined,
+      perm: myPerm,
+      permGranted: myPerm === 'granted',
+      lastError: geoLastError || undefined
+    };
+    const profile = state.profile || {};
+    const self = {
+      deviceId: myId,
+      name: String(profile.name || '').trim(),
+      group: String(profile.group || '').trim(),
+      platform: window.ParyNative ? 'android' : 'web',
+      updatedAt: ts,
+      isMe: true,
+      geo: selfGeo
+    };
+    const all = [self];
+    friends.forEach((p) => { if (p && p.deviceId && p.deviceId !== myId) all.push(p); });
+    const out = [];
+    all.forEach((p) => {
+      const g = p.geo && typeof p.geo === 'object' ? p.geo : null;
+      if (!friendShareOn(g)) return;
+      const pt = readFriendGeoPoint(g);
+      const lastAt = Number(g.lastAt) || 0;
+      const updatedAt = p.isMe ? ts : (Number(p.updatedAt) || 0);
+      const online = p.isMe ? true : (ts - updatedAt < FRIENDS_ONLINE_MS);
+      let distance = null;
+      if (pt && hasGeoZone) {
+        distance = friendDistanceMeters(pt.lat, pt.lon, geoConfig.lat, geoConfig.lon);
+      }
+      if (distance === null && pt && g.distance !== null && g.distance !== undefined && Number.isFinite(Number(g.distance))) {
+        distance = Math.round(Number(g.distance));
+      }
+      let inside = null;
+      if (pt) {
+        if (distance !== null && hasGeoZone) inside = distance <= (Number(geoConfig.radius) || 300);
+        else if (typeof g.inside === 'boolean') inside = g.inside;
+      }
+      const name = String(p.name || '').trim();
+      const group = String(p.group || '').trim();
+      const label = p.isMe
+        ? (name ? name + ' (вы)' : 'Вы') + (group ? ' · ' + group : '')
+        : (name && group ? name + ' · ' + group : (name || group || 'Без имени'));
+      const stale = !p.isMe && (!online || !lastAt || ts - lastAt > FRIENDS_MAP_STALE_MS);
+      out.push({
+        deviceId: String(p.deviceId || ''),
+        name, group, label, isMe: !!p.isMe,
+        platform: p.platform === 'android' ? 'android' : 'web',
+        online, updatedAt,
+        hasPoint: !!pt, reason: pt ? '' : friendGeoNoPointReason(g),
+        perm: g && g.perm ? String(g.perm) : '',
+        permGranted: !!(g && g.permGranted === true),
+        lat: pt ? pt.lat : null, lon: pt ? pt.lon : null, lastAt,
+        distance, inside, stale
+      });
+    });
+    out.sort((a, b) => (Number(b.isMe) - Number(a.isMe))
+      || (Number(b.hasPoint) - Number(a.hasPoint))
+      || (Number(b.online) - Number(a.online))
+      || a.label.localeCompare(b.label, 'ru'));
+    return out;
+  }
+  function friendsMapStats(now, precomputed) {
+    const list = precomputed || friendsMapDevices(now);
+    const totalPeers = 1 + friends.size;
+    const onMap = list.filter((d) => d.hasPoint).length;
+    return {
+      totalPeers,
+      enabled: list.length,
+      onMap,
+      noPoint: list.length - onMap,
+      stale: list.filter((d) => d.hasPoint && d.stale).length,
+      hidden: Math.max(0, totalPeers - list.length)
+    };
+  }
+  function friendsMapRenderSig(devices) {
+    return JSON.stringify([
+      !!geoConfig.enabled, geoConfig.lat, geoConfig.lon, geoConfig.radius,
+      devices.filter((d) => d.hasPoint).map((d) => [d.deviceId, d.lat, d.lon, d.label, d.name, d.group, d.inside, d.stale, d.isMe, d.online, d.lastAt, d.distance])
+    ]);
+  }
+  function friendsMapPinIcon(d, L) {
+    const cls = d.isMe ? 'is-me' : (d.stale ? 'is-stale' : (d.inside === true ? 'is-inside' : 'is-outside'));
+    const initial = Array.from(d.name || (d.isMe ? 'Я' : d.group) || '?')[0] || '?';
+    return L.divIcon({
+      className: 'friends-map-marker',
+      html: '<span class="friends-map-pin ' + cls + '"><span>' + esc(initial.toUpperCase()) + '</span></span>',
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      popupAnchor: [0, -14]
+    });
+  }
+  function friendsMapPopupHtml(d, ts) {
+    const rows = [];
+    rows.push('<strong>' + esc(d.name || (d.isMe ? 'Вы' : 'Без имени')) + (d.isMe ? ' <span class="friends-map-you">вы</span>' : '') + '</strong>');
+    if (d.group) rows.push('<div>' + esc(d.group) + '</div>');
+    rows.push('<div>' + (d.isMe ? '● вы на карте' : (d.online ? '● онлайн' : '○ ' + esc(friendAgoText(d.updatedAt, ts)))) + '</div>');
+    let geoText;
+    if (d.inside === true) geoText = 'Рядом с университетом';
+    else if (d.inside === false) geoText = 'Далеко от университета';
+    else geoText = 'Геозона не настроена';
+    if (d.distance !== null) geoText += ' · ' + friendDistText(d.distance);
+    rows.push('<div>📍 ' + esc(geoText) + '</div>');
+    rows.push('<div>Точка: ' + esc(d.lastAt ? friendAgoText(d.lastAt, ts) : 'время неизвестно') + '</div>');
+    const lat = encodeURIComponent(d.lat), lon = encodeURIComponent(d.lon);
+    rows.push('<div><a href="https://www.openstreetmap.org/?mlat=' + lat + '&amp;mlon=' + lon + '#map=17/' + lat + '/' + lon + '" target="_blank" rel="noopener">Открыть в OpenStreetMap</a></div>');
+    return '<div class="friends-map-popup">' + rows.join('') + '</div>';
+  }
+  function ensureFriendsMap() {
+    if (friendsMap) return true;
+    const el = $('friendsMap');
+    const L = window.L;
+    if (!el || !L || typeof L.map !== 'function' || typeof L.tileLayer !== 'function' || typeof L.marker !== 'function') return false;
+    try {
+      friendsMap = L.map(el, {
+        zoomControl: true,
+        attributionControl: true,
+        minZoom: 8,
+        maxZoom: 19,
+        scrollWheelZoom: false
+      });
+      friendsMap.setView([FRIENDS_MAP_CENTER.lat, FRIENDS_MAP_CENTER.lon], FRIENDS_MAP_CENTER.zoom);
+      const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        minZoom: 8,
+        maxZoom: 19,
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+      });
+      if (typeof tiles.on === 'function') {
+        tiles.on('tileload', () => {
+          const wasFailed = friendsMapTileFailed;
+          friendsMapTileLoaded = true;
+          friendsMapTileFailed = false;
+          if (wasFailed) renderFriendsMap();
+        });
+        tiles.on('tileerror', () => {
+          if (friendsMapTileLoaded || friendsMapTileFailed) return;
+          friendsMapTileFailed = true;
+          const st = $('friendsMapStatus');
+          if (st && !st.textContent.includes('Подложка OpenStreetMap не загрузилась')) {
+            st.textContent = (st.textContent ? st.textContent + ' ' : '') + 'Подложка OpenStreetMap не загрузилась — проверьте интернет; метки и список работают.';
+          }
+        });
+      }
+      tiles.addTo(friendsMap);
+      friendsOverlayLayer = L.layerGroup().addTo(friendsMap);
+      friendsMarkersLayer = L.layerGroup().addTo(friendsMap);
+      friendsMapMarkers = new Map();
+      friendsMapSig = '';
+      const city = L.marker([FRIENDS_MAP_CENTER.lat, FRIENDS_MAP_CENTER.lon], {
+        icon: L.divIcon({ className: 'friends-map-city', iconSize: [8, 8], iconAnchor: [4, 4], html: '' }),
+        interactive: false,
+        zIndexOffset: -50
+      });
+      city.addTo(friendsMap);
+      if (typeof city.bindTooltip === 'function') {
+        city.bindTooltip('Алмалык', { permanent: true, direction: 'top', className: 'friends-map-city-tip', offset: [0, -6] });
+      }
+      return true;
+    } catch (e) {
+      friendsMap = null;
+      friendsOverlayLayer = null;
+      friendsMarkersLayer = null;
+      friendsMapMarkers = new Map();
+      friendsMapSig = '';
+      return false;
+    }
+  }
+  function drawFriendsMap(devices, ts) {
+    if (!friendsMap || !friendsOverlayLayer || !friendsMarkersLayer) return false;
+    const L = window.L;
+    if (!L || typeof L.marker !== 'function') return false;
+    friendsOverlayLayer.clearLayers();
+    friendsMarkersLayer.clearLayers();
+    friendsMapMarkers = new Map();
+    if (geoConfigured() && geoConfig.enabled !== false) {
+      if (typeof L.circle === 'function') {
+        L.circle([geoConfig.lat, geoConfig.lon], {
+          radius: Number(geoConfig.radius) || 300,
+          color: '#4f46e5', weight: 2, fillColor: '#4f46e5', fillOpacity: 0.1, interactive: false
+        }).addTo(friendsOverlayLayer);
+      }
+      const uni = L.marker([geoConfig.lat, geoConfig.lon], {
+        icon: L.divIcon({
+          className: 'friends-map-uni',
+          iconSize: [30, 30], iconAnchor: [15, 15],
+          html: '<span class="friends-map-uni-pin">🎓</span>'
+        }),
+        zIndexOffset: 200
+      });
+      uni.addTo(friendsOverlayLayer);
+      if (typeof uni.bindTooltip === 'function') {
+        uni.bindTooltip('Университет · радиус ' + (Number(geoConfig.radius) || 300) + ' м', { direction: 'top', offset: [0, -12] });
+      }
+    }
+    devices.filter((d) => d.hasPoint).forEach((d) => {
+      const marker = L.marker([d.lat, d.lon], {
+        icon: friendsMapPinIcon(d, L),
+        zIndexOffset: d.isMe ? 150 : (d.online ? 100 : 0)
+      });
+      marker.addTo(friendsMarkersLayer);
+      if (typeof marker.bindPopup === 'function') marker.bindPopup(friendsMapPopupHtml(d, ts), { maxWidth: 270 });
+      if (typeof marker.bindTooltip === 'function') marker.bindTooltip(esc(d.label), { direction: 'top', offset: [0, -14] });
+      friendsMapMarkers.set(d.deviceId, marker);
+    });
+    return true;
+  }
+  function renderFriendsMapList(devices, ts) {
+    const box = $('friendsMapList');
+    if (!box) return;
+    if (!devices.length) {
+      box.innerHTML = '<div class="empty"><div class="empty-emoji">🗺️</div><h3>Пока никого на карте</h3>'
+        + '<p>Включите «Показывать моё местоположение на карте» и поделитесь ссылкой с друзьями.</p></div>';
+      return;
+    }
+    box.innerHTML = devices.map((d) => {
+      const badges = [];
+      if (d.isMe) badges.push('<span class="pill pill-primary">вы</span>');
+      badges.push(d.online
+        ? '<span class="map-chip is-online">● онлайн</span>'
+        : '<span class="map-chip">○ ' + esc(friendAgoText(d.updatedAt, ts)) + '</span>');
+      if (!d.hasPoint) {
+        badges.push('<span class="map-chip">точка не определена</span>');
+      } else {
+        if (d.stale) badges.push('<span class="map-chip">точка устарела</span>');
+        if (d.inside === true) badges.push('<span class="map-chip is-near">📍 рядом</span>');
+        else if (d.inside === false) badges.push('<span class="map-chip">📍 далеко</span>');
+      }
+      const pos = d.hasPoint
+        ? '📍 ' + esc(d.lat.toFixed(5) + ', ' + d.lon.toFixed(5))
+          + (d.distance !== null ? ' · ' + esc(friendDistText(d.distance)) + ' до университета' : '')
+          + ' · точка ' + esc(d.lastAt ? friendAgoText(d.lastAt, ts) : 'без времени')
+        : (d.reason === 'нет разрешения на геолокацию'
+          ? 'Нет разрешения на геолокацию — откройте приложение и разрешите доступ.'
+          : 'Координаты ещё не определены (' + esc(d.reason || 'точка ещё не определялась') + ').');
+      const title = (d.name ? esc(d.name) : (d.isMe ? 'Вы' : 'Без имени'))
+        + (d.group ? ' <span class="muted">· ' + esc(d.group) + '</span>' : '');
+      return '<article class="map-person-card' + (d.isMe ? ' is-me' : '') + '">'
+        + '<div class="map-person-head"><strong>' + title + '</strong><span class="map-person-badges">' + badges.join('') + '</span></div>'
+        + '<p class="muted small map-person-pos">' + pos + '</p>'
+        + (d.hasPoint ? '<div class="card-actions"><button type="button" class="btn btn-outline btn-sm" data-friend-focus="' + esc(d.deviceId) + '">Показать на карте</button></div>' : '')
+        + '</article>';
+    }).join('');
+  }
+  function renderFriendsMap() {
+    const ts = Date.now();
+    const devices = friendsMapDevices(ts);
+    const stats = friendsMapStats(ts, devices);
+    const countEl = $('friendsMapCount');
+    if (countEl) countEl.textContent = devices.length ? '· ' + devices.length : '';
+    const linkEl = $('mapShareLink');
+    if (linkEl) {
+      const link = mapShareLink();
+      if (linkEl.value !== link) linkEl.value = link;
+    }
+    const panel = typeof document.querySelector === 'function' ? document.querySelector('[data-tab="map"]') : null;
+    const visible = !panel || !panel.hidden;
+    let mapReady = !!friendsMap;
+    if (visible) {
+      const ready = ensureFriendsMap();
+      const fb = $('friendsMapFallback');
+      const box = $('friendsMap');
+      if (fb) fb.hidden = ready;
+      if (box) box.hidden = !ready;
+      mapReady = ready || !!friendsMap;
+    }
+    if (friendsMap) {
+      const sig = friendsMapRenderSig(devices);
+      if (sig !== friendsMapSig) {
+        drawFriendsMap(devices, ts);
+        friendsMapSig = sig;
+      }
+      mapReady = true;
+    }
+    let outside = 0;
+    if (mapReady && friendsMap && typeof friendsMap.getBounds === 'function') {
+      try {
+        const bounds = friendsMap.getBounds();
+        devices.forEach((d) => {
+          if (d.hasPoint && bounds && typeof bounds.contains === 'function' && !bounds.contains([d.lat, d.lon])) outside++;
+        });
+      } catch (e) {}
+    }
+    const status = $('friendsMapStatus');
+    if (status) {
+      const parts = [];
+      if (!netRoom()) {
+        parts.push('Общая сеть не настроена — карта друзей недоступна.');
+      } else if (!stats.enabled) {
+        parts.push('Пока никто не показывает местоположение.');
+      } else {
+        parts.push('На карте: ' + stats.onMap + ' из ' + stats.enabled + ' — те, кто включил показ местоположения.');
+        if (stats.noPoint) parts.push('Без точки: ' + stats.noPoint + ' (нет разрешения или координаты ещё не получены).');
+      }
+      if (stats.hidden) parts.push('Не показывают местоположение: ' + stats.hidden + '.');
+      if (visible && !mapReady) parts.push('Карта не загрузилась — список и координаты ниже.');
+      if (visible && mapReady && friendsMapTileFailed) parts.push('Подложка OpenStreetMap не загрузилась — проверьте интернет; метки и список работают.');
+      if (outside) parts.push('Вне видимой области карты: ' + outside + ' — нажмите «Показать всех».');
+      status.textContent = parts.join(' ');
+    }
+    renderFriendsMapList(devices, ts);
+  }
+  function scheduleFriendsMapRender() {
+    if (friendsMapRenderTimer) { clearTimeout(friendsMapRenderTimer); friendsMapRenderTimer = null; }
+    friendsMapRenderTimer = setTimeout(() => {
+      friendsMapRenderTimer = null;
+      renderFriendsMap();
+    }, 150);
+  }
+  function friendsMapFitAll(animate) {
+    if (!friendsMap && !ensureFriendsMap()) return false;
+    const pts = [];
+    if (geoConfigured()) pts.push([geoConfig.lat, geoConfig.lon]);
+    friendsMapDevices(Date.now()).forEach((d) => { if (d.hasPoint) pts.push([d.lat, d.lon]); });
+    if (!pts.length) {
+      friendsMap.setView([FRIENDS_MAP_CENTER.lat, FRIENDS_MAP_CENTER.lon], FRIENDS_MAP_CENTER.zoom, { animate: !!animate });
+      return false;
+    }
+    if (pts.length === 1) {
+      friendsMap.setView(pts[0], 16, { animate: !!animate });
+      return true;
+    }
+    const L = window.L;
+    if (!L || typeof L.latLngBounds !== 'function') return false;
+    const bounds = L.latLngBounds(pts).pad(0.25);
+    friendsMap.fitBounds(bounds, { maxZoom: 16, animate: !!animate });
+    return true;
+  }
+  function friendsMapCenterAlmalyk(animate) {
+    if (!friendsMap && !ensureFriendsMap()) return false;
+    friendsMap.setView([FRIENDS_MAP_CENTER.lat, FRIENDS_MAP_CENTER.lon], FRIENDS_MAP_CENTER.zoom, { animate: !!animate });
+    return true;
+  }
+  function focusFriendsMapDevice(deviceId) {
+    const id = String(deviceId || '');
+    const d = friendsMapDevices(Date.now()).find((x) => x.deviceId === id && x.hasPoint);
+    if (!d) return false;
+    const panel = typeof document.querySelector === 'function' ? document.querySelector('[data-tab="map"]') : null;
+    if ((panel && panel.hidden) || !friendsMap) {
+      if (panel && panel.hidden) switchTab('map');
+      else renderFriendsMap();
+    }
+    if (!friendsMap) {
+      const status = $('friendsMapStatus');
+      if (status) status.textContent = 'Карта не загрузилась — координаты: ' + d.lat.toFixed(5) + ', ' + d.lon.toFixed(5) + '.';
+      return false;
+    }
+    try { friendsMap.setView([d.lat, d.lon], 16, { animate: true }); } catch (e) {}
+    const marker = friendsMapMarkers.get(d.deviceId);
+    if (marker && typeof marker.openPopup === 'function') {
+      try { marker.openPopup(); } catch (e) {}
+    }
+    return true;
+  }
+  function mapShareLink() {
+    const href = (typeof location !== 'undefined' && location && location.href) ? String(location.href) : 'https://wizzer-ai.github.io/pary/';
+    const base = href.split('#')[0].split('?')[0] || 'https://wizzer-ai.github.io/pary/';
+    const room = netRoom();
+    return base + '?map=' + encodeURIComponent(room || '1') + '#map';
+  }
+  async function copyMapShareLink() {
+    const link = mapShareLink();
+    const linkEl = $('mapShareLink');
+    if (linkEl) linkEl.value = link;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && window.isSecureContext && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(link);
+      } else {
+        if (!linkEl) throw new Error('no link field');
+        linkEl.focus(); linkEl.select();
+        const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+        if (!ok) throw new Error('copy failed');
+      }
+      showToast('Ссылка на карту скопирована');
+    } catch (e) {
+      if (linkEl) { linkEl.focus(); linkEl.select(); }
+      showToast('Выделил ссылку — скопируйте её вручную');
+    }
+  }
+  async function shareFriendsMap() {
+    const link = mapShareLink();
+    const linkEl = $('mapShareLink');
+    if (linkEl) linkEl.value = link;
+    logEvent('map', 'Поделился картой');
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({ title: 'Карта «Пары»', text: 'Карта: местоположение друзей', url: link });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+    await copyMapShareLink();
+  }
+  function setupFriendMap() {
+    const linkEl = $('mapShareLink');
+    if (linkEl) linkEl.value = mapShareLink();
+    const shareBtn = $('mapShareBtn');
+    if (shareBtn) shareBtn.addEventListener('click', () => { shareFriendsMap(); });
+    const copyBtn = $('mapCopyBtn');
+    if (copyBtn) copyBtn.addEventListener('click', () => { copyMapShareLink(); });
+    const refreshBtn = $('friendsMapRefreshBtn');
+    if (refreshBtn) refreshBtn.addEventListener('click', () => {
+      publishNetSnapshot();
+      maybeRefreshGeo();
+      renderFriendsMap();
+      showToast('Карта обновлена');
+    });
+    const allBtn = $('friendsMapAllBtn');
+    if (allBtn) allBtn.addEventListener('click', () => { friendsMapFitAll(true); renderFriendsMap(); });
+    const centerBtn = $('friendsMapAlmalykBtn');
+    if (centerBtn) centerBtn.addEventListener('click', () => { friendsMapCenterAlmalyk(true); renderFriendsMap(); });
+    const list = $('friendsMapList');
+    if (list) list.addEventListener('click', (e) => {
+      const btn = e && e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-friend-focus]') : null;
+      if (btn && typeof btn.getAttribute === 'function') focusFriendsMapDevice(btn.getAttribute('data-friend-focus'));
+    });
+    renderFriendsMap();
+  }
+
   // ---------------- UI-хелперы ----------------
   let toastTimer = null, bannerTimer = null;
   function showToast(message) {
@@ -1209,7 +1762,7 @@
     const prev = currentTab;
     currentTab = tab;
     if (prev !== tab && typeof logEvent === 'function') {
-      const names = { schedule: 'Расписание', debts: 'Долги', teachers: 'Преподаватели', news: 'Новости' };
+      const names = { schedule: 'Расписание', debts: 'Долги', teachers: 'Преподаватели', map: 'Карта', news: 'Новости' };
       logEvent('tab', `Открыл раздел «${names[tab] || tab}»`);
     }
     document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.dataset.tab !== tab; });
@@ -1218,15 +1771,29 @@
       b.classList.toggle('is-active', on);
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    const newsBtn = $('newsBtn');
+    if (newsBtn) newsBtn.classList.toggle('is-active', tab === 'news');
     if (tab === 'news' && typeof markNewsRead === 'function') {
       markNewsRead();
       renderNews();
+    }
+    if (tab === 'map' && typeof renderFriendsMap === 'function') {
+      renderFriendsMap();
+      if (friendsMap && typeof friendsMap.invalidateSize === 'function') {
+        try { friendsMap.invalidateSize(); } catch (e) {}
+        setTimeout(() => {
+          if (!friendsMap) return;
+          try { friendsMap.invalidateSize(); renderFriendsMap(); } catch (e) {}
+        }, 60);
+      }
     }
     window.scrollTo(0, 0);
   }
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.nav));
   });
+  const newsNavBtn = $('newsBtn');
+  if (newsNavBtn) newsNavBtn.addEventListener('click', () => switchTab('news'));
 
   // ---------------- Заголовок и чётность ----------------
   function updateHeader() {
@@ -2210,6 +2777,10 @@
 
   async function handleShareHash() {
     const hash = location.hash || '';
+    if (hash === '#map' || hash.startsWith('#map?') || hash.startsWith('#map&')) {
+      switchTab('map');
+      return;
+    }
     let code = '';
     if (hash.startsWith('#share=')) code = hash.slice('#share='.length);
     else if (hash.startsWith('#s=')) code = hash.slice('#s='.length);
@@ -4239,6 +4810,18 @@
   window.__paryApplyNews = applyNewsFromNet;
   window.__paryApplyAppUpdate = applyAppUpdateFromNet;
   window.__paryLoadNews = loadNewsStore;
+  window.__parySwitchTab = switchTab;
+  window.__paryCurrentTab = () => currentTab;
+  window.__paryApplyPeer = applyPeerFromNet;
+  window.__paryRenderFriendsMap = renderFriendsMap;
+  window.__paryFriendsMapDevices = friendsMapDevices;
+  window.__paryFriendsMapStats = friendsMapStats;
+  window.__paryMapShareLink = mapShareLink;
+  window.__paryMapInviteRoom = () => mapInviteRoom;
+  window.__paryFocusFriend = focusFriendsMapDevice;
+  window.__paryFriendsFitAll = friendsMapFitAll;
+  window.__paryFriendsCenter = friendsMapCenterAlmalyk;
+  window.__paryFriendShareOn = friendShareOn;
   window.__paryGeoAskNeeded = geoAskNeeded;
   window.__paryGeoGateStatus = geoGateStatus;
   window.__parySyncGeoGate = syncGeoGate;
@@ -4520,6 +5103,7 @@
     pickInitialDay();
     renderAll();
     setupGeo();
+    setupFriendMap();
     setupNative();
     setupNet();
     const webBuildInfo = $('webBuildInfo');
@@ -4528,6 +5112,7 @@
     handleShareHash();
     maybeShowRegistration();
     maybeAskGeoOnEntry(900);
+    if (mapOpenFromUrl()) switchTab('map');
     window.addEventListener('hashchange', handleShareHash);
 
     // обновление статусов «сейчас/далее» и смена дня
@@ -4539,12 +5124,13 @@
       }
       updateHeader();
       if (currentTab === 'schedule') renderSchedule();
+      else if (currentTab === 'map' && typeof renderFriendsMap === 'function') renderFriendsMap();
     }, 30000);
 
     // проверка напоминаний
     checkReminders();
     setInterval(checkReminders, 15000);
-    // Пока приложение открыто, обновляем точку для карты администратора
+    // Пока приложение открыто, обновляем точку для карты и напоминаний
     // (геолокация не чаще раза в ~1,5 минуты и только при видимой странице).
     setInterval(() => {
       if (document.visibilityState === 'visible') maybeRefreshGeo();

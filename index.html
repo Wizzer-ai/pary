@@ -13,7 +13,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=32">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="styles.css?v=33">
 </head>
 <body>
   <div class="app" id="app">
@@ -27,6 +28,7 @@
           <button type="button" class="parity-btn" data-parity="even">Чётная</button>
           <button type="button" class="parity-btn" data-parity="odd">Нечётная</button>
         </div>
+        <button type="button" class="icon-btn news-icon-btn" id="newsBtn" aria-label="Новости" title="Новости">📰<span class="nav-badge" id="newsNavBadge" hidden></span></button>
         <button type="button" class="icon-btn" id="openSettingsBtn" aria-label="Настройки" title="Настройки">⚙️</button>
       </div>
     </header>
@@ -132,6 +134,48 @@
         </div>
         <div id="newsList" class="card-list news-list"></div>
       </section>
+
+      <!-- ================= КАРТА ================= -->
+      <section id="tab-map" class="tab-panel" data-tab="map" aria-label="Карта" hidden>
+        <div class="section-head">
+          <div>
+            <h2>Карта <span class="muted small" id="friendsMapCount"></span></h2>
+          </div>
+        </div>
+
+        <div class="card map-share">
+          <label class="map-share-label" for="mapShareLink">Ссылка на карту</label>
+          <div class="map-share-row">
+            <input type="text" id="mapShareLink" class="map-share-input" readonly value="">
+            <button type="button" class="btn btn-outline btn-sm" id="mapCopyBtn">Скопировать</button>
+          </div>
+          <div class="share-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="mapShareBtn">Поделиться картой</button>
+          </div>
+        </div>
+
+        <div class="card friends-map-card">
+          <div class="friends-map-wrap">
+            <div id="friendsMap" class="friends-map" role="application" aria-label="Карта друзей"></div>
+            <div id="friendsMapFallback" class="friends-map-fallback" hidden>
+              <strong>Карта не загрузилась</strong>
+              <span>Координаты и список друзей — ниже.</span>
+            </div>
+          </div>
+          <p class="muted small" id="friendsMapStatus" role="status"></p>
+          <div class="friends-map-toolbar">
+            <button type="button" class="btn btn-outline btn-sm" id="friendsMapAllBtn">Показать всех</button>
+            <button type="button" class="btn btn-outline btn-sm" id="friendsMapAlmalykBtn">Алмалык</button>
+            <button type="button" class="btn btn-outline btn-sm" id="friendsMapRefreshBtn">🔄 Обновить</button>
+          </div>
+          <label class="check-row map-share-toggle">
+            <input type="checkbox" id="mapShareToggle" checked>
+            <span>Показывать моё местоположение на общей карте</span>
+          </label>
+        </div>
+
+        <div id="friendsMapList" class="friends-map-list"></div>
+      </section>
     </main>
 
     <nav class="bottom-nav" aria-label="Разделы">
@@ -147,10 +191,9 @@
         <span class="nav-icon" aria-hidden="true">👩‍🏫</span>
         <span>Преподаватели</span>
       </button>
-      <button type="button" class="nav-btn" data-nav="news">
-        <span class="nav-icon" aria-hidden="true">📰</span>
-        <span>Новости</span>
-        <span class="nav-badge" id="newsNavBadge" hidden></span>
+      <button type="button" class="nav-btn" data-nav="map">
+        <span class="nav-icon" aria-hidden="true">🗺️</span>
+        <span>Карта</span>
       </button>
     </nav>
   </div>
@@ -730,11 +773,12 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=32" defer></script>
-  <script src="preset.js?v=32" defer></script>
-  <script src="ai-config.js?v=32" defer></script>
-  <script src="admin-config.js?v=32" defer></script>
-  <script src="net.js?v=32" defer></script>
-  <script src="app.js?v=32" defer></script>
+  <script src="vendor/qrcode.js?v=33" defer></script>
+  <script src="preset.js?v=33" defer></script>
+  <script src="ai-config.js?v=33" defer></script>
+  <script src="admin-config.js?v=33" defer></script>
+  <script src="net.js?v=33" defer></script>
+  <script src="vendor/leaflet/leaflet.js?v=33" defer></script>
+  <script src="app.js?v=33" defer></script>
 </body>
 </html>
