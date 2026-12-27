@@ -17,7 +17,6 @@
     <div class="admin-login-card">
       <div class="admin-logo">🛠️</div>
       <h1>Админ-панель «Пары»</h1>
-      <p class="muted small">Видно, кто пользуется приложением, у какой группы какое расписание и что делают студенты. Отдельного сервера нет — устройства сами присылают данные в общую сеть.</p>
       <label class="field">
         <span>PIN администратора</span>
         <input type="password" id="adminPinInput" inputmode="numeric" autocomplete="off" placeholder="••••••">
@@ -59,7 +58,7 @@
             <h2>Обновить приложение у всех</h2>
             <span class="admin-badge" id="updateLatestBadge">Проверяем версию…</span>
           </div>
-          <p class="muted small">Отправляет всем устройствам команду проверить обновление: если на сайте вышла новая версия APK, Android-приложения сразу покажут баннер «Обновить», а сайт в браузерах обновится сам. Установку APK пользователь подтверждает в системном окне — Android не позволяет ставить приложения молча. Устройства не в сети получат команду при следующем подключении.</p>
+          <p class="muted small">Команда проверить обновление на всех устройствах. Установку APK пользователь подтверждает в Android.</p>
           <div class="admin-geo-actions">
             <button type="button" class="btn btn-primary" id="updateAllBtn">⬆️ Обновить у всех</button>
             <button type="button" class="btn btn-outline" id="updateCheckBtn">🔄 Проверить версию на сайте</button>
@@ -101,7 +100,7 @@
 
       <!-- Группы -->
       <section class="admin-panel" data-apanel="groups" hidden>
-        <p class="muted small">Одинаковые расписания внутри группы объединяются; если у студентов разные варианты — видно, у кого какой.</p>
+        <p class="muted small">Одинаковые расписания объединяются.</p>
         <div id="groupsList" class="admin-list"></div>
       </section>
 
@@ -114,7 +113,7 @@
       <section class="admin-panel" data-apanel="geo" hidden>
         <section class="admin-card">
           <h2>Напоминания возле университета</h2>
-          <p class="muted small">Укажите координаты университета и радиус. После сохранения настройка уйдёт на все устройства: напоминания о парах будут приходить только тем, кто находится внутри радиуса. Приложению нужно разрешение на геолокацию («Всегда» — для работы при закрытом приложении).</p>
+          <p class="muted small">Координаты и радиус уходят на все устройства.</p>
           <label class="check-row">
             <input type="checkbox" id="geoEnabled" checked>
             <span><strong>Включить геозону для напоминаний о парах</strong></span>
@@ -122,11 +121,11 @@
           <div class="admin-geo-grid">
             <label class="field">
               <span>Широта (lat)</span>
-              <input type="text" id="geoLat" inputmode="decimal" placeholder="Например, 41.311081" autocomplete="off">
+              <input type="text" id="geoLat" inputmode="decimal" placeholder="41.311081" autocomplete="off">
             </label>
             <label class="field">
               <span>Долгота (lon)</span>
-              <input type="text" id="geoLon" inputmode="decimal" placeholder="Например, 69.240562" autocomplete="off">
+              <input type="text" id="geoLon" inputmode="decimal" placeholder="69.240562" autocomplete="off">
             </label>
             <label class="field">
               <span>Радиус, метров</span>
@@ -155,7 +154,7 @@
           <div class="admin-update-head">
             <div>
               <h2>Карта Алмалыка <span class="muted small">· Ташкентская область</span></h2>
-              <p class="muted small" style="margin:4px 0 0">Видно только администратору. На карте — устройства, у которых включены геоданные и уже определена точка (последняя известная). Нажмите на метку, чтобы увидеть имя, группу, расстояние до университета и время точки.</p>
+              <p class="muted small" style="margin:4px 0 0">Точки устройств с включёнными геоданными. Нажмите на метку, чтобы увидеть данные устройства.</p>
             </div>
             <span class="admin-badge" id="mapEnabledBadge">Геоданные включены: 0</span>
           </div>
@@ -167,7 +166,7 @@
             <div id="geoMap" class="admin-map" role="region" aria-label="Карта Алмалыка с устройствами студентов"></div>
             <div id="mapFallback" class="admin-map-fallback" hidden>
               <strong>Карта не загрузилась</strong>
-              <span>Не удалось подключить библиотеку карты. Координаты всех устройств с включёнными геоданными — в списке ниже.</span>
+              <span>Координаты — в списке ниже.</span>
             </div>
           </div>
           <div class="admin-map-legend">
@@ -180,7 +179,6 @@
         </section>
         <section class="admin-card">
           <h2>Кто на карте <span class="muted small" id="mapDevicesCount"></span></h2>
-          <p class="muted small" style="margin:0">Список устройств с включёнными геоданными. Если точка ещё не определена, устройство появится здесь, но не на карте.</p>
           <div id="mapDevicesList" class="admin-list"></div>
         </section>
       </section>
@@ -189,10 +187,10 @@
       <section class="admin-panel" data-apanel="news" hidden>
         <section class="admin-card">
           <h2>Сообщение, новость или рассылка</h2>
-          <p class="muted small">Сообщение получат все устройства в общей сети: оно всплывёт уведомлением и появится в разделе «Новости» приложения. Устройства не в сети получат рассылку при следующем подключении.</p>
+          <p class="muted small">Сообщение появится в разделе «Новости» и придёт уведомлением.</p>
           <label class="field">
             <span>Заголовок (необязательно)</span>
-            <input type="text" id="newsTitleInput" maxlength="120" placeholder="Например, перенос пар или важное объявление" autocomplete="off">
+            <input type="text" id="newsTitleInput" maxlength="120" placeholder="Перенос пар или важное объявление" autocomplete="off">
           </label>
           <div class="admin-news-grid">
             <label class="field">

@@ -239,15 +239,15 @@
     if (infoEl) {
       if (!summary || !stats.total) {
         infoEl.textContent = label
-          ? 'Последняя версия на сайте: ' + label + ' (сборка ' + latestCode + '). Устройств в сети пока нет — команда дойдёт до них при следующем подключении.'
-          : 'Не удалось узнать версию на сайте — команда всё равно попросит устройства проверить обновление.';
+          ? 'Последняя версия на сайте: ' + label + ' (сборка ' + latestCode + ').'
+          : 'Версия сайта не загружена.';
       } else {
         const parts = [label
           ? 'Последняя версия на сайте: ' + label + ' (сборка ' + latestCode + ').'
-          : 'Версия на сайте не загружена — устройства проверят её сами.'];
+          : 'Версия сайта не загружена.'];
         parts.push('Android-устройств: ' + stats.android + ', на последней: ' + stats.latest + ', нужно обновить: ' + stats.needsUpdate
           + (stats.unknown ? ' (в т.ч. не сообщают версию: ' + stats.unknown + ')' : '') + '.');
-        if (stats.web) parts.push('Браузерных устройств: ' + stats.web + ' — сайт у них обновляется сам.');
+        if (stats.web) parts.push('Браузерных устройств: ' + stats.web + '.');
         infoEl.textContent = parts.join(' ');
       }
     }
@@ -271,7 +271,7 @@
     if (sum) sum.textContent = android.length ? '· ' + android.length + ' ' + plural(android.length, ['устройство', 'устройства', 'устройств']) : '· нет';
     if (!list) return;
     if (!android.length) {
-      list.innerHTML = '<p class="admin-empty">Android-устройств пока нет. Когда студенты откроют приложение, здесь появится версия у каждого.</p>';
+      list.innerHTML = '<p class="admin-empty">Android-устройств пока нет.</p>';
       return;
     }
     list.innerHTML = android.map((p) => {
@@ -289,7 +289,7 @@
   async function sendUpdateAll() {
     const status = $('updateAllStatus');
     if (!config().room || !mesh) {
-      if (status) status.textContent = 'Сеть не настроена — отправить команду некуда (нет room в admin-config.js).';
+      if (status) status.textContent = 'Сеть не настроена.';
       return null;
     }
     if (status) status.textContent = 'Проверяем версию на сайте и отправляем команду…';
@@ -312,7 +312,7 @@
       try { mesh.publishUpdate(cmd); sent = true; } catch (e) {}
     }
     if (!sent) {
-      if (status) status.textContent = 'Не удалось отправить команду: обновите страницу админ-панели (нужна свежая версия admin.js).';
+      if (status) status.textContent = 'Не удалось отправить команду — обновите страницу.';
       return null;
     }
     lastUpdateRequest = cmd;
@@ -328,7 +328,7 @@
           + plural(stats.needsUpdate, ['Android-устройство', 'Android-устройства', 'Android-устройств'])
           + (stats.android ? ' из ' + stats.android : '') + ' — у них появится баннер «Обновить».';
       } else {
-        status.textContent = base + ' Устройства сразу проверят версию и покажут баннер «Обновить», если она новее установленной.';
+        status.textContent = base + ' Устройства проверят обновление.';
       }
     }
     renderUpdateCard();
@@ -538,7 +538,7 @@
     });
     box.innerHTML = list.length
       ? list.map((p) => userCard(p, now)).join('')
-      : `<p class="admin-empty">${summary.devices.length ? 'Никого не найдено по запросу.' : 'Пока нет данных с устройств. Как только студенты откроют приложение, они появятся здесь.'}</p>`;
+      : `<p class="admin-empty">${summary.devices.length ? 'Ничего не найдено.' : 'Пока нет данных с устройств.'}</p>`;
   }
 
   // ---------------- Рендер: группы ----------------
@@ -581,7 +581,7 @@
     const box = $('groupsList');
     if (!box) return;
     const ov = $('overviewGroups');
-    const empty = '<p class="admin-empty">Пока нет групп — студенты ещё не открыли приложение или не указали группу в настройках.</p>';
+    const empty = '<p class="admin-empty">Пока нет групп.</p>';
     if (box) box.innerHTML = summary.groups.length ? summary.groups.map((g) => groupCard(g, now)).join('') : empty;
     if (ov) {
       ov.innerHTML = summary.groups.length
@@ -600,7 +600,7 @@
     if (box) {
       box.innerHTML = summary.events.length
         ? `<div class="admin-card">${eventsHtml(summary.events, true, 150)}</div>`
-        : '<p class="admin-empty">Пока нет действий. Здесь появятся входы в приложение, изменения расписания, запросы к ИИ и другие действия студентов.</p>';
+        : '<p class="admin-empty">Пока нет действий.</p>';
     }
     const ov = $('overviewEvents');
     if (ov) ov.innerHTML = eventsHtml(summary.events, true, 8);
@@ -920,7 +920,7 @@
     if (!list) return;
     if (!devices.length) {
       list.innerHTML = '<p class="admin-empty">' + (stats.total
-        ? 'Среди устройств пока нет тех, у кого включены геоданные. Как только студент включит геолокацию, он появится здесь и на карте.'
+        ? 'Среди устройств пока нет тех, у кого включены геоданные.'
         : 'Пока нет данных с устройств.') + '</p>';
       return;
     }
@@ -1020,7 +1020,7 @@
     const target = $('newsTargetSelect') && $('newsTargetSelect').value ? $('newsTargetSelect').value : 'all';
     const n = newsRecipientsCount(target, summary || lastSummary);
     const who = target === 'all' ? 'все устройства' : 'группа «' + target + '»';
-    el.textContent = 'Получателей сейчас в сети: ' + n + ' (' + who + '). Если устройство не в сети, оно получит рассылку при следующем подключении.';
+    el.textContent = 'Получателей сейчас в сети: ' + n + ' (' + who + ').';
   }
   function renderNewsAdmin() {
     const box = $('newsAdminList');
@@ -1028,7 +1028,7 @@
     if (countEl) countEl.textContent = news.length ? '· ' + news.length : '';
     if (!box) return;
     if (!news.length) {
-      box.innerHTML = '<p class="admin-empty">Пока нет рассылок. Напишите сообщение выше — его получат все устройства в общей сети.</p>';
+      box.innerHTML = '<p class="admin-empty">Пока нет рассылок.</p>';
       return;
     }
     const summary = lastSummary;
@@ -1085,8 +1085,8 @@
     const cnt = newsRecipientsCount(item.target, lastSummary);
     if (status) {
       status.textContent = connected
-        ? 'Отправлено ✅ Сообщение получат устройства в сети (' + cnt + ' сейч.) и остальные при следующем подключении.'
-        : 'Сохранено; отправится, как только появится связь с сетью.';
+        ? 'Отправлено ✅ Получателей в сети: ' + cnt + '.'
+        : 'Сохранено; отправится при появлении связи.';
     }
   }
   function clearNewsForm() {

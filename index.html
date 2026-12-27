@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#4f46e5">
-  <meta name="description" content="Расписание пар студента: пары, долги, преподаватели и напоминания. Работает офлайн в браузере.">
+  <meta name="description" content="Расписание пар студента.">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -13,7 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=28">
+  <link rel="stylesheet" href="styles.css?v=29">
 </head>
 <body>
   <div class="app" id="app">
@@ -34,7 +34,7 @@
 
     <main id="main">
       <div class="update-banner" id="updateBanner" role="status" hidden>
-        <div class="update-banner-text" id="updateBannerText">Доступно обновление приложения.</div>
+        <div class="update-banner-text" id="updateBannerText">Доступно обновление.</div>
         <div class="update-banner-actions">
           <button type="button" class="btn btn-primary btn-sm" id="updateBannerBtn">⬆️ Обновить</button>
           <button type="button" class="btn btn-ghost btn-sm" id="updateBannerLaterBtn">Позже</button>
@@ -68,7 +68,7 @@
         <div class="empty" id="classEmpty" hidden>
           <div class="empty-emoji">📅</div>
           <h3>У вас пока нет расписания</h3>
-          <p>Нажмите «Добавить расписание» — откроется ИИ-помощник. Скиньте PDF, фото или скриншот, и он сам заполнит пары.</p>
+          <p>Добавьте расписание с помощью ИИ-помощника или вручную.</p>
           <div class="empty-actions">
             <button class="btn btn-primary" type="button" id="addScheduleAiBtn">➕ Добавить расписание</button>
             <button class="btn btn-ghost" type="button" id="addClassEmptyBtn">＋ Добавить пару вручную</button>
@@ -77,8 +77,8 @@
 
         <div class="schedule-footer">
           <button class="btn btn-primary btn-block" id="addClassBtn" type="button" hidden>＋ Добавить пару</button>
-          <button class="btn btn-ai btn-block" id="aiAssistantBtn" type="button">🤖 ИИ-помощник: разобрать файл или изменить</button>
-          <button class="btn btn-outline btn-block" id="shareBtn" type="button">🔗 Поделиться расписанием (ссылка / QR)</button>
+          <button class="btn btn-ai btn-block" id="aiAssistantBtn" type="button">🤖 ИИ-помощник</button>
+          <button class="btn btn-outline btn-block" id="shareBtn" type="button">🔗 Поделиться расписанием</button>
         </div>
       </section>
 
@@ -87,7 +87,6 @@
         <div class="section-head">
           <div>
             <h2>Долги</h2>
-            <p class="muted">Что нужно сдать и когда</p>
           </div>
           <button class="btn btn-primary btn-sm" id="addDebtBtn" type="button">＋ Долг</button>
         </div>
@@ -96,9 +95,8 @@
         <div id="debtList" class="card-list"></div>
 
         <div class="empty" id="debtEmpty" hidden>
-          <div class="empty-emoji">🎉</div>
+          <div class="empty-emoji">📌</div>
           <h3>Долгов нет</h3>
-          <p>Добавьте долг, чтобы не забыть сдать его преподавателю.</p>
           <button class="btn btn-primary" type="button" id="addDebtEmptyBtn">＋ Добавить долг</button>
         </div>
       </section>
@@ -108,7 +106,6 @@
         <div class="section-head">
           <div>
             <h2>Преподаватели</h2>
-            <p class="muted">ФИО, кабинет, телефон и дни приёма</p>
           </div>
           <button class="btn btn-primary btn-sm" id="addTeacherBtn" type="button">＋ Преподаватель</button>
         </div>
@@ -123,7 +120,6 @@
         <div class="empty" id="teacherEmpty" hidden>
           <div class="empty-emoji">👩‍🏫</div>
           <h3>Преподавателей пока нет</h3>
-          <p>Добавьте преподавателя: ФИО, кабинет и телефон — и отмечайте дни, когда он принимает.</p>
           <button class="btn btn-primary" type="button" id="addTeacherEmptyBtn">＋ Добавить преподавателя</button>
         </div>
       </section>
@@ -132,8 +128,7 @@
       <section id="tab-news" class="tab-panel" data-tab="news" aria-label="Новости" hidden>
         <div class="section-head">
           <div>
-            <h2>Новости и сообщения</h2>
-            <p class="muted">Сообщения, новости и рассылки от администрации</p>
+            <h2>Новости</h2>
           </div>
         </div>
         <div id="newsList" class="card-list news-list"></div>
@@ -183,7 +178,7 @@
         <input type="hidden" id="classId">
         <label class="field">
           <span>Предмет</span>
-          <input type="text" id="classSubject" required placeholder="Например, Математика" autocomplete="off">
+          <input type="text" id="classSubject" required placeholder="Математика" autocomplete="off">
         </label>
         <div class="form-grid">
           <label class="field">
@@ -208,7 +203,7 @@
           </label>
           <label class="field">
             <span>Кабинет</span>
-            <input type="text" id="classRoom" placeholder="Например, 305" autocomplete="off">
+            <input type="text" id="classRoom" placeholder="305" autocomplete="off">
           </label>
           <label class="field">
             <span>Преподаватель</span>
@@ -235,7 +230,7 @@
         <input type="hidden" id="debtId">
         <label class="field">
           <span>Предмет</span>
-          <input type="text" id="debtSubject" required placeholder="Например, История" autocomplete="off">
+          <input type="text" id="debtSubject" required placeholder="История" autocomplete="off">
         </label>
         <div class="form-grid">
           <label class="field">
@@ -260,7 +255,7 @@
         </div>
         <label class="field">
           <span>Заметка</span>
-          <textarea id="debtNote" rows="2" placeholder="Например: взять допуск у лаборанта"></textarea>
+          <textarea id="debtNote" rows="2" placeholder="Взять допуск у лаборанта"></textarea>
         </label>
         <p class="form-error" id="debtError" hidden></p>
       </div>
@@ -287,7 +282,7 @@
         <div class="form-grid">
           <label class="field">
             <span>Кабинет</span>
-            <input type="text" id="teacherRoom" placeholder="Например, 210" autocomplete="off">
+            <input type="text" id="teacherRoom" placeholder="210" autocomplete="off">
           </label>
           <label class="field">
             <span>Телефон (если есть)</span>
@@ -296,7 +291,7 @@
         </div>
         <label class="field">
           <span>Заметка</span>
-          <textarea id="teacherNote" rows="2" placeholder="Например: принимать после 14:00"></textarea>
+          <textarea id="teacherNote" rows="2" placeholder="Принимать после 14:00"></textarea>
         </label>
 
         <div class="presence-block">
@@ -308,7 +303,7 @@
             <button type="button" class="btn btn-ghost btn-sm" id="addPresenceBtn">＋ Дата</button>
           </div>
           <div id="presenceRows" class="presence-rows"></div>
-          <p class="muted small" id="presenceHint">Можно не заполнять — добавите позже.</p>
+          <p class="muted small" id="presenceHint"></p>
         </div>
         <p class="form-error" id="teacherError" hidden></p>
       </div>
@@ -330,7 +325,7 @@
         <input type="hidden" id="scheduleId">
         <label class="field">
           <span>Название</span>
-          <input type="text" id="scheduleNameInput" required maxlength="80" placeholder="Например, Моя группа" autocomplete="off">
+          <input type="text" id="scheduleNameInput" required maxlength="80" placeholder="Моя группа" autocomplete="off">
         </label>
         <p class="form-error" id="scheduleError" hidden></p>
       </div>
@@ -364,7 +359,7 @@
     <div class="sheet-body">
       <p class="muted small">В ссылку попадают только <strong>расписание</strong> и <strong>дни присутствия преподавателей</strong>. Долги, телефоны и заметки не передаются.</p>
       <div class="qr-box" id="qrContainer" role="button" tabindex="0" aria-label="QR-код расписания. Нажмите, чтобы увеличить"></div>
-      <p class="muted small" id="qrHint" hidden>Нажмите на QR-код, чтобы увеличить.</p>
+      <p class="muted small" id="qrHint" hidden></p>
       <p class="form-error" id="qrError" hidden></p>
       <label class="field">
         <span>Ссылка</span>
@@ -386,7 +381,6 @@
   <dialog id="qrZoomDialog" class="qr-zoom">
     <button type="button" class="icon-btn" id="qrZoomClose" aria-label="Закрыть">✕</button>
     <div id="qrZoomContainer" class="qr-zoom-box"></div>
-    <p class="muted small">Наведите камеру другого телефона на QR-код</p>
   </dialog>
 
   <!-- ================= ДИАЛОГ: ПРОСМОТР ПОДЕЛЁННОГО ================= -->
@@ -397,7 +391,6 @@
     </div>
     <div class="sheet-body">
       <div id="previewShareInfo" class="preview-share-info"></div>
-      <p class="muted small">Можно сохранить себе — появится копия в списке расписаний, а преподаватели и даты приёма добавятся в справочник.</p>
     </div>
     <div class="sheet-actions">
       <button type="button" class="btn btn-ghost" id="previewShareCancelBtn">Не сохранять</button>
@@ -426,13 +419,13 @@
       </div>
       <label class="field">
         <span>Что сделать?</span>
-        <textarea id="aiPrompt" rows="3" placeholder="Например: разбери расписание из файла для группы 1-25. Или: перенеси пару по физике со среды на четверг."></textarea>
+        <textarea id="aiPrompt" rows="3" placeholder="Например: разбери файл для группы 1-25 или перенеси пару на четверг"></textarea>
       </label>
       <div class="ai-actions">
         <button type="button" class="btn btn-outline" id="aiAttachBtn">📎 Прикрепить файл</button>
         <button type="button" class="btn btn-primary" id="aiSendBtn">✨ Отправить</button>
       </div>
-      <p class="muted small">PDF, фото, скриншоты, JSON, TXT, CSV — до 14 МБ. Файл и расписание уходят в Google Gemini; ключ хранится только на этом устройстве.</p>
+      <p class="muted small">PDF, фото, JSON, TXT, CSV — до 14 МБ. Файл и расписание уходят в Google Gemini; долги, телефоны и заметки не отправляются.</p>
 
       <div class="ai-result" id="aiResult" hidden>
         <div class="ai-result-head">
@@ -458,17 +451,16 @@
     <form id="registerForm" novalidate>
       <div class="register-head">
         <div class="register-logo">🎓</div>
-        <h2>Давайте познакомимся</h2>
-        <p class="muted small">Укажите ФИО и группу — это нужно один раз при первом входе.</p>
+        <h2>Регистрация</h2>
       </div>
       <div class="sheet-body">
         <label class="field">
           <span>ФИО</span>
-          <input type="text" id="regNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name" required>
+          <input type="text" id="regNameInput" maxlength="60" placeholder="Иванов Иван Иванович" autocomplete="name" required>
         </label>
         <label class="field">
           <span>Группа</span>
-          <input type="text" id="regGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off" required>
+          <input type="text" id="regGroupInput" maxlength="60" placeholder="4 курс ГД · группа 1-25" autocomplete="off" required>
         </label>
         <p class="form-error" id="regError" hidden></p>
       </div>
@@ -487,9 +479,9 @@
       <h2 id="geoAskTitle">Включите геолокацию</h2>
     </div>
     <div class="sheet-body">
-      <p id="geoAskText">Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом, а при прибытии приходит отдельное уведомление. Доступ к геолокации обязателен — пока он не выдан, приложение не откроется.</p>
+      <p id="geoAskText">Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом. Доступ к геолокации обязателен.</p>
       <p class="geo-gate-status" id="geoAskError" hidden></p>
-      <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании», затем «Разрешить всегда» — так уведомление о прибытии сработает, даже когда приложение закрыто. В браузере нажмите «Разрешить» в запросе доступа; уведомление о прибытии там работает, пока приложение открыто.</p>
+      <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании», затем «Разрешить всегда». В браузере нажмите «Разрешить» в запросе.</p>
     </div>
     <div class="sheet-actions geo-gate-actions">
       <button type="button" class="btn btn-primary btn-block" id="geoAskAllowBtn">📍 Разрешить геолокацию</button>
@@ -504,9 +496,9 @@
       <h2 id="oldUpdateTitle">🔄 Обновление приложения</h2>
     </div>
     <div class="sheet-body">
-      <p>У вас установлена старая версия приложения. В ней ещё нет встроенного обновления, поэтому она не может скачать новую версию сама.</p>
-      <p>Один раз скачайте свежий APK в браузере и установите поверх — расписание, долги и настройки сохранятся. После этого обновления будут проходить прямо в приложении: кнопка «Обновить» скачает файл сама, а Android попросит только подтвердить установку.</p>
-      <p class="muted small">Аккаунт GitHub не нужен — файл отдаётся напрямую с зеркала. Если кнопка не открывает браузер, зайдите с телефона на <b>wizzer-ai.github.io/pary/apk/</b>.</p>
+      <p>У вас старая версия приложения. В ней ещё нет встроенного обновления.</p>
+      <p>Скачайте APK один раз и установите поверх — данные сохранятся, а дальше обновления будут проходить прямо в приложении.</p>
+      <p class="muted small">Аккаунт GitHub не нужен.</p>
     </div>
     <div class="sheet-actions">
       <button type="button" class="btn btn-primary btn-block" id="oldUpdateDownloadBtn">⬇️ Скачать обновление</button>
@@ -534,9 +526,6 @@
       <div class="settings-panel" id="settingsPanelReminders" role="tabpanel" aria-labelledby="settingsTabReminders" data-settings-panel="reminders">
         <section class="settings-section">
           <h3>Уведомления</h3>
-          <div class="notice">
-            В браузере уведомления работают, пока вкладка открыта или приложение добавлено на главный экран. В приложении для Android они приходят, даже когда оно закрыто.
-          </div>
           <div class="permission-box">
             <span id="notifyPermissionText">Разрешение на уведомления: не запрашивалось</span>
             <button type="button" class="btn btn-ghost btn-sm" id="requestNotifyBtn">Разрешить</button>
@@ -546,7 +535,6 @@
             <span><strong>Включить напоминания</strong></span>
           </label>
 
-          <p class="settings-subhead">Какие напоминания присылать</p>
 
           <!-- 07:50 -->
           <div class="reminder-card" id="morningCard">
@@ -560,7 +548,6 @@
                 <input type="time" id="morningTime" value="07:50">
               </label>
             </div>
-            <p class="muted small">Пары на сегодня, долги и приём преподавателей.</p>
             <div class="day-chips" id="morningDays" aria-label="Дни утреннего напоминания"></div>
           </div>
 
@@ -593,7 +580,6 @@
                 <span class="muted small">мин</span>
               </label>
             </div>
-            <p class="muted small">Для дней приёма, у которых указано время начала.</p>
             <div class="day-chips" id="beforePresenceDays" aria-label="Дни напоминания перед приёмом"></div>
           </div>
 
@@ -605,7 +591,6 @@
                 <span><strong>После 4-й пары</strong></span>
               </label>
             </div>
-            <p class="muted small">Напомнить о долгах, когда освободилось время.</p>
             <div class="day-chips" id="after4Days" aria-label="Дни напоминания после 4-й пары"></div>
             <div class="fallback-row">
               <label class="check-row">
@@ -625,7 +610,7 @@
 
         <section class="settings-section" id="geoSection">
           <h3>Напоминания возле университета</h3>
-          <p class="muted small">Когда заданы координаты университета, напоминания о парах приходят только рядом с ним, а при прибытии к университету приходит отдельное уведомление. Геолокация обязательна: без неё приложение не работает. Нужно разрешение на геолокацию (в приложении — «При использовании» и «Всегда», чтобы работало в фоне) и включённая геолокация в системе. При входе приложение само попросит это разрешение и не откроется, пока оно не выдано.</p>
+          <p class="muted small">Напоминания о парах приходят только рядом с университетом; при прибытии к университету приходит отдельное уведомление. Геолокация обязательна: без неё приложение не работает.</p>
           <div class="permission-box">
             <span id="geoStatusText">Геолокация: проверяем…</span>
             <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
@@ -643,21 +628,21 @@
       <div class="settings-panel" id="settingsPanelProfile" role="tabpanel" aria-labelledby="settingsTabProfile" data-settings-panel="profile" hidden>
         <section class="settings-section" id="profileSection">
           <h3>Профиль и общая сеть</h3>
-          <p class="muted small">Имя и группа сохраняются на устройстве и используются в общей сети. Устройство само отправляет своё расписание и последние действия — отдельного сервера нет. Долги, телефоны и заметки не передаются.</p>
+          <p class="muted small">Имя и группа используются в общей сети. Долги, телефоны и заметки не передаются.</p>
           <label class="field">
             <span>ФИО</span>
-            <input type="text" id="profileNameInput" maxlength="60" placeholder="Например, Иванов Иван Иванович" autocomplete="name">
+            <input type="text" id="profileNameInput" maxlength="60" placeholder="Иванов Иван Иванович" autocomplete="name">
           </label>
           <label class="field">
             <span>Группа</span>
-            <input type="text" id="profileGroupInput" maxlength="60" placeholder="Например, 4 курс ГД · группа 1-25" autocomplete="off">
+            <input type="text" id="profileGroupInput" maxlength="60" placeholder="4 курс ГД · группа 1-25" autocomplete="off">
           </label>
           <p class="muted small" id="netStatusText">Синхронизация: не настроена</p>
         </section>
 
         <section class="settings-section" id="appearanceSection">
           <h3>Экран и версия</h3>
-          <p class="muted small">Приложение занимает весь экран и всегда работает в масштабе <b id="uiScaleValue">100%</b> — вёрстка не сдвигается и не «плавает» при прокрутке и открытии клавиатуры.</p>
+          <p class="muted small">Масштаб: <b id="uiScaleValue">100%</b></p>
           <div class="ui-scale-row" hidden>
             <input type="range" id="uiScaleRange" min="80" max="130" step="5" value="100" aria-label="Масштаб интерфейса">
             <button type="button" class="btn btn-ghost btn-sm" id="uiScaleResetBtn">100%</button>
@@ -670,12 +655,11 @@
       <div class="settings-panel" id="settingsPanelAi" role="tabpanel" aria-labelledby="settingsTabAi" data-settings-panel="ai" hidden>
         <section class="settings-section" id="aiSettingsSection">
           <h3>ИИ-помощник (Gemini)</h3>
-          <p class="muted small">Скиньте PDF, фото или текст расписания — помощник разберёт его и заполнит пары. Можно и просто написать: «убери пару по физике в среду» или «перенеси лабу на четверг».</p>
           <label class="field">
             <span id="aiKeyLabel">API-ключ Google AI Studio</span>
             <input type="password" id="aiKeyInput" placeholder="AIza..." autocomplete="off" spellcheck="false" autocapitalize="off">
           </label>
-          <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство на каждый ключ: если общих ключей несколько, лимит растёт пропорционально. При желании ключ можно заменить другим.</p>
+          <p class="muted small">Ключ, добавленный здесь, становится общим для всех устройств. Лимит — 7 запросов в день на устройство на каждый ключ.</p>
           <div class="ai-key-actions">
             <button type="button" class="btn btn-primary btn-sm" id="aiSaveKeyBtn">💾 Сохранить ключ</button>
             <button type="button" class="btn btn-ghost btn-sm" id="aiClearKeyBtn">Удалить</button>
@@ -684,16 +668,16 @@
           <label class="field">
             <span>Модель</span>
             <select id="aiModelSelect">
-              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite — бесплатно ~500 запросов/день (рекомендую)</option>
-              <option value="gemini-3.8-flash">gemini-3.8-flash — умнее, но бесплатно ~20 запросов/день</option>
-              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite — запасная, ~500 запросов/день</option>
-              <option value="gemini-3.6-flash">gemini-3.6-flash — предыдущая Flash, ~20 запросов/день</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+              <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+              <option value="gemini-3.6-flash">gemini-3.6-flash</option>
             </select>
           </label>
           <p class="muted small" id="aiKeyStatus">Ключ не указан. Без него помощник не работает.</p>
           <p class="muted small" id="aiSharedNote" hidden></p>
           <button type="button" class="btn btn-primary btn-block" id="openAiBtn">🤖 Открыть помощника</button>
-          <p class="muted small">На ИИ-помощника действует общий лимит — 7 запросов в день на устройство на каждый ключ (несколько общих ключей увеличивают лимит). Ключ не попадает в экспорт и шаринг. Расписание отправляется напрямую в Google; долги, телефоны и заметки не отправляются.</p>
+          <p class="muted small">Лимит — 7 запросов в день на устройство на каждый ключ. Ключ не попадает в экспорт и шаринг.</p>
         </section>
       </div>
 
@@ -701,13 +685,13 @@
       <div class="settings-panel" id="settingsPanelApp" role="tabpanel" aria-labelledby="settingsTabApp" data-settings-panel="app" hidden>
         <section class="settings-section" id="nativeNotifySection" hidden>
           <h3>Приложение и уведомления</h3>
-          <p class="muted small">В установленном приложении напоминания приходят, даже когда оно закрыто. На Xiaomi/Redmi дополнительно включите автозапуск и снимите ограничения батареи.</p>
+          <p class="muted small">На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.</p>
           <p class="muted small" id="nativeNotifyStatus"></p>
           <div class="native-update-box" id="nativeUpdateBox" hidden>
             <p class="muted small" id="nativeUpdateText"></p>
             <button type="button" class="btn btn-primary btn-block" id="nativeUpdateBtn">⬆️ Обновить приложение</button>
             <a class="btn btn-outline btn-block" id="nativeManualApkLink" href="https://cdn.jsdelivr.net/gh/Wizzer-ai/pary@apk-store/pary.apk" rel="noopener">📥 Скачать APK вручную</a>
-            <p class="muted small">Если кнопка «Обновить» не срабатывает, нажмите «Скачать APK вручную» — откроется браузер, скачайте файл и установите поверх старой версии. Аккаунт GitHub не нужен.</p>
+            <p class="muted small">Если кнопка «Обновить» не срабатывает, скачайте APK вручную. Аккаунт GitHub не нужен.</p>
           </div>
           <p class="settings-subhead">Проверка</p>
           <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
@@ -721,7 +705,7 @@
 
         <section class="settings-section" id="apkDownloadSection">
           <h3>Приложение для Android</h3>
-          <p class="muted small">APK с фоновыми уведомлениями: напоминания приходят, даже когда приложение закрыто. Новые версии устанавливаются поверх старой — расписание и настройки сохраняются, а в самом приложении появляется кнопка «Обновить».</p>
+          <p class="muted small">APK для Android: напоминания работают при закрытом приложении.</p>
           <a class="btn btn-primary btn-block" href="apk/" target="_blank" rel="noopener">📥 Скачать APK</a>
         </section>
       </div>
@@ -730,7 +714,7 @@
       <div class="settings-panel" id="settingsPanelData" role="tabpanel" aria-labelledby="settingsTabData" data-settings-panel="data" hidden>
         <section class="settings-section">
           <h3>Данные</h3>
-          <p class="muted small">Экспорт и шаринг содержат только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
+          <p class="muted small">Экспорт и шаринг — только расписание и дни присутствия преподавателей. Долги, телефоны и заметки остаются на этом устройстве.</p>
           <div class="share-actions">
             <button type="button" class="btn btn-ghost" id="settingsExportBtn">⬇️ Экспорт JSON</button>
             <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
@@ -747,11 +731,11 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=28" defer></script>
-  <script src="preset.js?v=28" defer></script>
-  <script src="ai-config.js?v=28" defer></script>
-  <script src="admin-config.js?v=28" defer></script>
-  <script src="net.js?v=28" defer></script>
-  <script src="app.js?v=28" defer></script>
+  <script src="vendor/qrcode.js?v=29" defer></script>
+  <script src="preset.js?v=29" defer></script>
+  <script src="ai-config.js?v=29" defer></script>
+  <script src="admin-config.js?v=29" defer></script>
+  <script src="net.js?v=29" defer></script>
+  <script src="app.js?v=29" defer></script>
 </body>
 </html>

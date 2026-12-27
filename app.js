@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-26.28';
+  const WEB_BUILD = '2026-12-26.29';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -436,7 +436,7 @@
     try { localStorage.setItem(ARRIVAL_KEY, JSON.stringify(st)); } catch (e) {}
   }
   function buildArrivalText(d) {
-    const parts = ['Вы рядом с университетом (' + d + ' м от точки).'];
+    const parts = ['Вы рядом с университетом (' + d + ' м).'];
     const classes = classesTodaySorted();
     if (classes.length) {
       const first = classes[0];
@@ -549,23 +549,23 @@
     else if (state === 'prompt') permText = 'не разрешена';
     if (!supported) permText = 'не поддерживается';
     const zoneText = geoConfigured()
-      ? ` Напоминания о парах приходят только в радиусе ${geoConfig.radius} м от университета.`
-      : ' Координаты университета ещё не заданы — напоминания приходят без проверки места.';
+      ? ` Радиус: ${geoConfig.radius} м.`
+      : ' Координаты университета не заданы.';
     statusEl.textContent = `Геолокация: ${permText}.${zoneText}`;
-    const shareNote = geoShare ? ' Точка передаётся на общую карту.' : ' Передача точки на общую карту выключена.';
+    const shareNote = geoShare ? ' Точка на карте.' : ' Передача точки выключена.';
     if (lastPos) {
       const d = geoDistance();
       const distText = d === null ? '' : `Вы примерно в ${d >= 1000 ? (d / 1000).toFixed(1).replace('.', ',') + ' км' : d + ' м'} от университета — `;
       const inside = d !== null && d <= geoConfig.radius;
       const ageMin = Math.max(0, Math.round((Date.now() - lastPos.at) / 60000));
       const placeText = geoConfigured()
-        ? `${inside ? 'напоминания разрешены ✅' : 'напоминания придут, когда подойдёте ближе'}. `
+        ? (inside ? 'напоминания разрешены. ' : 'напоминания — в радиусе. ')
         : '';
       infoEl.textContent = `${distText}${placeText}Точка ${ageMin ? ageMin + ' мин назад' : 'только что'}.${shareNote}`;
     } else if (geoLastError && state !== 'denied') {
-      infoEl.textContent = `Не удалось определить местоположение (${geoLastError.text}). Проверьте, что геолокация включена в системе, и нажмите «Проверить, где я».`;
+      infoEl.textContent = `Местоположение не определено (${geoLastError.text}). Включите геолокацию и нажмите «Проверить, где я».`;
     } else {
-      infoEl.textContent = 'Нажмите «Проверить, где я», чтобы определить местоположение.';
+      infoEl.textContent = 'Геолокация нужна для напоминаний рядом с университетом.';
     }
   }
   function refreshGeoPermission() {
@@ -609,7 +609,7 @@
       const inside = d !== null && d <= geoConfig.radius;
       if (geoConfigured() && d !== null) {
         logEvent('geo_check', `Проверил геолокацию: ${d} м от университета (${inside ? 'рядом' : 'далеко'})`);
-        showToast(inside ? `Вы рядом с университетом (${d} м) ✅` : `Вы в ${d} м от университета — напоминания придут ближе`);
+        showToast(inside ? `Вы рядом с университетом (${d} м)` : `До университета ${d} м`);
       } else {
         showToast('Местоположение определено');
       }
@@ -804,26 +804,26 @@
     const settingsBtn = $('geoAskSettingsBtn');
     if (textEl) {
       if (kind === 'native-background') {
-        textEl.textContent = 'Остался один шаг: разрешите геолокацию «Всегда», чтобы уведомление о прибытии в университет приходило, даже когда приложение закрыто. Без этого приложение не откроется.';
+        textEl.textContent = 'Остался один шаг: разрешите геолокацию «Всегда» — иначе приложение не откроется.';
       } else if (kind === 'native-gps-off') {
-        textEl.textContent = 'Геолокация выключена в системе. Включите её, чтобы приложение знало, когда вы рядом с университетом, и присылало напоминания и уведомление о прибытии. Без геолокации приложение не работает.';
+        textEl.textContent = 'Геолокация выключена в системе. Включите её — без геолокации приложение не работает.';
       } else if (kind === 'web-denied' || kind === 'web-position-error') {
-        textEl.textContent = 'Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом, а при прибытии приходит отдельное уведомление. Выполните шаг ниже — окно закроется само.';
+        textEl.textContent = 'Без геолокации приложение не работает. Выполните шаг ниже — окно закроется само.';
       } else if (kind === 'web-unsupported') {
-        textEl.textContent = 'На этом устройстве геолокация недоступна, а без неё приложение не может работать: напоминания о парах приходят только рядом с университетом. Откройте приложение на телефоне.';
+        textEl.textContent = 'На этом устройстве геолокация недоступна. Без неё приложение не работает.';
       } else {
-        textEl.textContent = 'Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом, а при прибытии приходит отдельное уведомление. Доступ к геолокации обязателен — пока он не выдан, приложение не откроется.';
+        textEl.textContent = 'Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом.';
       }
     }
     if (hintEl) {
       if (kind === 'native-location') {
-        hintEl.textContent = 'В приложении для Android выберите «При использовании», затем «Разрешить всегда» — так уведомление о прибытии сработает, даже когда приложение закрыто. Если окно не появилось, откройте настройки и включите «Местоположение» вручную.';
+        hintEl.textContent = 'Выберите «При использовании», затем «Разрешить всегда» — уведомление о прибытии будет работать, даже когда приложение закрыто.';
       } else if (kind === 'native-background') {
-        hintEl.textContent = 'Откройте «Настройки» → «Разрешения» → «Местоположение» и выберите «Разрешить всегда». Без этого уведомление о прибытии не сработает, когда приложение закрыто. После возврата в приложение окно закроется само.';
+        hintEl.textContent = 'В настройках разрешений выберите «Разрешить всегда».';
       } else if (kind === 'native-gps-off') {
-        hintEl.textContent = 'Включите геолокацию (GPS) в настройках телефона и вернитесь в приложение — окно закроется само. На Xiaomi/Redmi переключатель находится в шторке уведомлений или в «Настройки» → «Местоположение».';
+        hintEl.textContent = 'Включите геолокацию в настройках телефона и вернитесь в приложение.';
       } else {
-        hintEl.textContent = 'В браузере нажмите «Разрешить» в запросе доступа. Если запрос больше не появляется, откройте настройки сайта (значок слева от адреса) → «Геолокация» → «Разрешить» и нажмите «Проверить снова». Уведомление о прибытии в браузере работает, пока приложение открыто; для фоновых установите APK для Android.';
+        hintEl.textContent = 'В браузере нажмите «Разрешить» в запросе. Если запрос не появляется, включите геолокацию в настройках сайта. Для фоновых уведомлений установите APK.';
       }
     }
     if (allowBtn) {
@@ -849,14 +849,14 @@
         : '⚙️ Настройки приложения';
     }
     if (kind === 'web-denied') {
-      setGeoGateStatus('Доступ к геолокации запрещён. Разрешите геолокацию для этого сайта в настройках браузера и нажмите «Проверить снова».', true);
+      setGeoGateStatus('Доступ к геолокации запрещён. Разрешите геолокацию в настройках браузера и нажмите «Проверить снова».', true);
     } else if (kind === 'web-position-error') {
       const errText = geoLastError && geoLastError.text ? geoLastError.text : 'геолокация недоступна';
       setGeoGateStatus('Разрешение есть, но координаты не определяются (' + errText + '). Включите геолокацию (GPS) в настройках устройства и нажмите «Проверить снова».', true);
     } else if (kind === 'web-checking') {
-      setGeoGateStatus('Определяем ваше местоположение…', false);
+      setGeoGateStatus('Определяем местоположение…', false);
     } else if (kind === 'web-unsupported') {
-      setGeoGateStatus('Геолокация не поддерживается этим браузером или устройством.', true);
+      setGeoGateStatus('Геолокация не поддерживается.', true);
     } else {
       setGeoGateStatus('', false);
     }
@@ -1157,8 +1157,7 @@
     const st = loadNewsStore();
     const items = st.items.filter(newsTargetsUser);
     if (!items.length) {
-      box.innerHTML = '<div class="empty"><div class="empty-emoji">📰</div><h3>Пока нет новостей</h3>'
-        + '<p>Здесь появятся сообщения, новости и рассылки от администрации — они приходят всем пользователям.</p></div>';
+      box.innerHTML = '<div class="empty"><div class="empty-emoji">📰</div><h3>Пока нет новостей</h3></div>';
       return;
     }
     const read = new Set(st.read);
@@ -1385,13 +1384,13 @@
       const p = empty.querySelector('p');
       if (!scheduleHasClasses) {
         h3.textContent = 'У вас пока нет расписания';
-        p.textContent = 'Нажмите «Добавить расписание» — откроется ИИ-помощник. Скиньте PDF, фото или скриншот, и он сам заполнит пары.';
+        p.textContent = 'Добавьте расписание с помощью ИИ-помощника или вручную.';
       } else if (allDayItems.length > 0) {
         h3.textContent = 'В эту неделю пар нет';
-        p.textContent = 'На этот день есть пары, но они относятся к другой чётности недели. Переключите неделю сверху.';
+        p.textContent = 'Пары в эту неделю относятся к другой чётности — переключите неделю сверху.';
       } else {
         h3.textContent = isToday ? 'Сегодня пар нет' : 'На этот день пар нет';
-        p.textContent = 'Пары есть в другие дни — выберите нужный день в полоске сверху.';
+        p.textContent = 'Пары есть в другие дни.';
       }
     }
   }
@@ -1730,7 +1729,7 @@
   }
   function updatePresenceHint() {
     const count = $('presenceRows').children.length;
-    $('presenceHint').textContent = count ? 'Указывайте время, если знаете: тогда сработает напоминание перед приёмом.' : 'Можно не заполнять — добавите позже.';
+    $('presenceHint').textContent = '';
   }
   function openTeacherDialog(id) {
     const item = id ? state.teachers.find((t) => t.id === id) : null;
@@ -2249,9 +2248,9 @@
       if (hintEl) hintEl.hidden = false;
     } catch (e) {
       if (hintEl) hintEl.hidden = true;
-      box.innerHTML = '<div class="qr-unavailable">Ссылка слишком длинная для QR-кода.<br>Скопируйте ссылку кнопкой ниже или скачайте JSON.</div>';
+      box.innerHTML = '<div class="qr-unavailable">Ссылка слишком длинная для QR-кода.</div>';
       errEl.hidden = false;
-      errEl.textContent = 'QR-код не поместился. Это не ошибка расписания — просто ссылка длинная.';
+      errEl.textContent = 'QR-код не поместился — скопируйте ссылку или скачайте JSON.';
     }
   }
 
@@ -2724,9 +2723,9 @@
     if (status) {
       if (custom) {
         status.textContent = remaining > 0
-          ? 'Ключ сохранён и общий для всех устройств ✅ Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
+          ? 'Ключ сохранён, общий для всех устройств. Осталось сегодня: ' + remaining + ' из ' + limit + ' запросов' +
             (resetAt ? ' (сброс в ' + resetAt + ')' : '') + '.'
-          : 'Ключ сохранён и общий для всех устройств. Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
+          : 'Ключ сохранён, общий для всех устройств. Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' + (resetAt || 'полночь по Калифорнии') + '.';
         status.className = 'muted small' + (remaining > 0 ? '' : ' native-warn');
       } else if (shared) {
         const sharedTitle = sharedCount > 1
@@ -2750,13 +2749,10 @@
       if (!hasKey) {
         sharedNote.textContent = '';
       } else if (keyCount > 1) {
-        sharedNote.textContent = 'Ключей в общем пуле: ' + keyCount + '. Лимит: ' + limit + ' запросов в день на устройство (' +
-          aiBaseDailyLimit() + ' на каждый ключ) — хватает примерно на ' + users + ' человек (всего до ' + total +
-          ' запросов/день). Запросы распределяются между ключами автоматически. Ключ, добавленный в настройках, становится общим для всех устройств.';
+        sharedNote.textContent = 'Ключей в общем пуле: ' + keyCount + '. Лимит — ' + aiBaseDailyLimit() +
+          ' запросов в день на устройство на ключ (всего ' + limit + ', до ' + total + ' в день — на ' + users + ' человек).';
       } else {
-        sharedNote.textContent = 'Общий ключ: ' + limit + ' запросов в день на устройство' +
-          ' — хватает примерно на ' + users + ' человек' +
-          ' (всего до ' + total + ' запросов/день). Ключ, добавленный в настройках, становится общим для всех устройств.';
+        sharedNote.textContent = 'Общий ключ: ' + limit + ' запросов в день на устройство (до ' + total + ' в день — на ' + users + ' человек).';
       }
     }
     const dialogStatus = $('aiStatus');
@@ -2914,7 +2910,7 @@
     }
     const status = $('aiStatus');
     if (status && busy) {
-      status.textContent = 'Запрос в Gemini… Это может занять несколько секунд.';
+      status.textContent = 'Запрос к Gemini…';
       status.className = 'ai-status busy';
     }
   }
@@ -3184,8 +3180,8 @@
     }
     if (aiRemaining() <= 0) {
       const limit = aiDailyLimit();
-      const msg = 'Лимит на сегодня исчерпан: ' + limit + ' запросов в день на устройство. Сброс в ' +
-        (aiNextResetLabel() || 'полночь по Калифорнии') + '. Завтра будет ещё ' + limit + '.';
+      const msg = 'Лимит на сегодня исчерпан (' + limit + ' из ' + limit + '). Сброс в ' +
+        (aiNextResetLabel() || 'полночь по Калифорнии') + '.';
       aiChatPush('error', msg);
       showToast('Лимит на сегодня исчерпан');
       updateAiKeyUI();
@@ -3216,7 +3212,7 @@
       }
       const diff = aiDiff(activeSchedule().classes, result.classes);
       aiPending = Object.assign({}, result, { diff, createNew: false });
-      aiChatPush('bot', result.reply || 'Готово. Проверьте изменения и нажмите «Применить».');
+      aiChatPush('bot', result.reply || 'Готово. Проверьте изменения.');
       aiFile = null;
       updateAiFileChip();
       renderAiResult();
@@ -3671,7 +3667,7 @@
     if (debts.length) {
       lines.push('Долги: ' + debts.slice(0, 4).map((d) => `${d.subject}${d.what ? ' — ' + d.what : ''}${d.teacher ? ' (' + shortName(d.teacher) + ')' : ''}`).join('; ') + (debts.length > 4 ? `; и ещё ${debts.length - 4}` : ''));
     } else {
-      lines.push('Открытых долгов нет 🎉');
+      lines.push('Открытых долгов нет');
     }
     if (pres.length) lines.push('Сегодня принимают: ' + pres.map((x) => presenceLine(x.teacher, x.presence)).join('; '));
     return lines.join('\n');
@@ -3751,7 +3747,7 @@
     if (debts.length) {
       lines.push('Долги: ' + debts.slice(0, 4).map((d2) => `${d2.subject}${d2.what ? ' — ' + d2.what : ''}${d2.teacher ? ' (' + shortName(d2.teacher) + ')' : ''}`).join('; ') + (debts.length > 4 ? `; и ещё ${debts.length - 4}` : ''));
     } else {
-      lines.push('Открытых долгов нет 🎉');
+      lines.push('Открытых долгов нет');
     }
     if (pres.length) lines.push('Сегодня принимают: ' + pres.map((x) => presenceLine(x.teacher, x.presence)).join('; '));
     return lines.join('\n');
@@ -3939,9 +3935,8 @@
       if (text) {
         const parts = [adminAsked
           ? 'Администратор просит обновить приложение' + (newName ? ' ' + newName : '') + '.'
-          : 'Доступно обновление приложения' + (newName ? ' ' + newName : '') + '.'];
+          : 'Доступно обновление' + (newName ? ' ' + newName : '') + '.'];
         if (curName) parts.push('У вас ' + curName + '.');
-        parts.push('Нажмите «Обновить» — данные и расписание сохранятся.');
         text.textContent = parts.join(' ');
       }
     }
@@ -3954,7 +3949,6 @@
         if (adminAsked) parts.push('Администратор просит обновить приложение.');
         if (curName) parts.push('Установлена версия ' + curName + '.');
         if (newName) parts.push('Доступна версия ' + newName + '.');
-        parts.push('Новый APK установится поверх старой версии, данные сохранятся.');
         info.textContent = parts.join(' ');
       }
     }
@@ -4193,7 +4187,7 @@
     if (testBtn) testBtn.addEventListener('click', () => {
       try {
         window.ParyNative.testNotification(60);
-        showToast('Уведомление придёт через минуту — можно закрыть приложение');
+        showToast('Уведомление придёт через минуту');
       } catch (e) {}
     });
     const bind = (id, method) => {
@@ -4443,8 +4437,7 @@
     closeDialog($('registerDialog'));
     if ($('profileNameInput')) $('profileNameInput').value = name;
     if ($('profileGroupInput')) $('profileGroupInput').value = group;
-    const firstWord = name.split(' ').filter(Boolean).slice(0, 2).join(' ');
-    showToast(`Добро пожаловать, ${firstWord || name}!`);
+    showToast('Профиль сохранён');
     scheduleNetPublish();
     // Сразу после регистрации при входе просим доступ к геолокации и фону.
     maybeAskGeoOnEntry(500);
