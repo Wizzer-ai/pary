@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-27.30';
+  const WEB_BUILD = '2026-12-27.31';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -4518,13 +4518,74 @@
     }
   }
 
-  // ---------------- Фоновая мелодия ----------------
-  // Тихая петля на Web Audio: без файлов и без интернета.
-  const MUSIC_CHORDS = [
-    { bass: 110.00, notes: [220.00, 261.63, 329.63] }, // Am
-    { bass: 87.31,  notes: [174.61, 220.00, 261.63] }, // F
-    { bass: 130.81, notes: [196.00, 261.63, 329.63] }, // C
-    { bass: 98.00,  notes: [196.00, 246.94, 293.66] }  // G
+  // ---------------- Фоновая мелодия: Бетховен, «К Элизе» ----------------
+  // Л. ван Бетховен, «К Элизе» (WoO 59, 1810; общественное достояние).
+  // Фрагмент: тема с повтором, средняя часть, возврат темы и каденция (22 такта).
+  // Ноты — тройки [шаг, длительность, MIDI]: шаг и длительность в шестнадцатых.
+  // Мелодия, подголоски и бас синтезируются на Web Audio: без файлов и без интернета.
+  const MUSIC_STEP_SEC = 0.225; // длительность шестнадцатой, четверть ≈ 67
+  const MUSIC_LOOP_STEPS = 136; // длина цикла: 22 такта по 6 шестнадцатых + каденция
+  const MUSIC_MELODY = [
+    [0, 1, 76], [1, 1, 75], [2, 1, 76], [3, 1, 75], [4, 1, 76], [5, 1, 71],
+    [6, 1, 74], [7, 1, 72], [8, 2, 69],
+    [14, 2, 71],
+    [20, 2, 72],
+    [24, 1, 76], [25, 1, 75], [26, 1, 76], [27, 1, 75], [28, 1, 76], [29, 1, 71],
+    [30, 1, 74], [31, 1, 72], [32, 2, 69],
+    [38, 2, 71],
+    [42, 1, 72], [43, 1, 71], [44, 4, 69],
+    [48, 2, 69], [51, 1, 71], [52, 1, 72], [53, 1, 74],
+    [54, 3, 76], [58, 1, 77], [59, 1, 76],
+    [60, 3, 74], [64, 1, 76], [65, 1, 74],
+    [66, 3, 72], [70, 1, 74], [71, 1, 72],
+    [72, 2, 71], [76, 1, 76],
+    [79, 1, 76], [80, 1, 88], [83, 1, 75],
+    [84, 2, 76], [87, 1, 75], [88, 1, 76], [89, 1, 75],
+    [90, 1, 76], [91, 1, 75], [92, 1, 76], [93, 1, 71], [94, 1, 74], [95, 1, 72],
+    [96, 2, 69],
+    [102, 2, 71],
+    [108, 2, 72], [112, 1, 76], [113, 1, 75],
+    [114, 1, 76], [115, 1, 75], [116, 1, 76], [117, 1, 71], [118, 1, 74], [119, 1, 72],
+    [120, 2, 69],
+    [126, 2, 71], [130, 1, 72], [131, 1, 71],
+    [132, 4, 69]
+  ];
+  const MUSIC_INNER = [
+    [11, 1, 60],
+    [12, 1, 64], [13, 1, 69], [17, 1, 64],
+    [18, 1, 68], [19, 1, 71], [23, 1, 64],
+    [35, 1, 60],
+    [36, 1, 64], [37, 1, 69], [41, 1, 64],
+    [57, 1, 67],
+    [63, 1, 65],
+    [69, 1, 64],
+    [75, 1, 64],
+    [99, 1, 60], [100, 1, 64], [101, 1, 69],
+    [105, 1, 64], [106, 1, 68], [107, 1, 71],
+    [111, 1, 64],
+    [123, 1, 60], [124, 1, 64], [125, 1, 69],
+    [129, 1, 64]
+  ];
+  const MUSIC_BASS = [
+    [8, 1, 45], [9, 1, 52], [10, 1, 57],
+    [14, 1, 40], [15, 1, 52], [16, 1, 56],
+    [20, 1, 45], [21, 1, 52], [22, 1, 57],
+    [32, 1, 45], [33, 1, 52], [34, 1, 57],
+    [38, 1, 40], [39, 1, 52], [40, 1, 56],
+    [44, 1, 45], [45, 1, 52], [46, 1, 57],
+    [48, 1, 45], [49, 1, 52], [50, 1, 57],
+    [54, 1, 48], [55, 1, 55], [56, 1, 60],
+    [60, 1, 43], [61, 1, 55], [62, 1, 59],
+    [66, 1, 45], [67, 1, 52], [68, 1, 57],
+    [72, 1, 40], [73, 1, 52], [74, 1, 64], [77, 1, 64],
+    [78, 1, 76], [81, 1, 75], [82, 1, 76],
+    [85, 1, 75], [86, 1, 76],
+    [96, 1, 45], [97, 1, 52], [98, 1, 57],
+    [102, 1, 40], [103, 1, 52], [104, 1, 56],
+    [108, 1, 45], [109, 1, 52], [110, 1, 57],
+    [120, 1, 45], [121, 1, 52], [122, 1, 57],
+    [126, 1, 40], [127, 1, 52], [128, 1, 56],
+    [132, 1, 45], [133, 1, 52], [134, 1, 57]
   ];
   let musicCtx = null;
   let musicLoopTimer = null;
@@ -4542,17 +4603,17 @@
     try {
       const ctx = new AC();
       const master = ctx.createGain();
-      master.gain.value = 0.34;
+      master.gain.value = 0.42;
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 2400;
-      filter.Q.value = 0.6;
+      filter.frequency.value = 2800;
+      filter.Q.value = 0.5;
       const delay = ctx.createDelay(1);
-      delay.delayTime.value = 0.31;
+      delay.delayTime.value = 0.29;
       const feedback = ctx.createGain();
       feedback.gain.value = 0.2;
       const wet = ctx.createGain();
-      wet.gain.value = 0.18;
+      wet.gain.value = 0.16;
       filter.connect(master);
       filter.connect(delay);
       delay.connect(feedback);
@@ -4568,58 +4629,73 @@
     return musicCtx;
   }
 
-  function musicTone(freq, start, dur, volume, type) {
-    const ctx = musicCtx;
-    if (!ctx) return;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type || 'sine';
-    osc.frequency.setValueAtTime(freq, start);
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), start + 0.05);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
-    osc.connect(gain);
-    gain.connect(ctx._musicInput);
-    osc.start(start);
-    osc.stop(start + dur + 0.05);
-    osc.onended = () => { try { gain.disconnect(); } catch (e) {} };
+  function musicFreq(midi) {
+    return 440 * Math.pow(2, (midi - 69) / 12);
   }
 
-  function musicPad(freq, start, dur, volume, type, detune) {
+  // Нота «фортепиано»: мягкая атака, затухание и короткий хвост после отпускания.
+  // partials: 3 — мелодия (треугольник + октава + квинта через октаву),
+  //           2 — подголоски и бас (треугольник + тихая октава).
+  function musicNote(midi, start, dur, volume, partials) {
     const ctx = musicCtx;
     if (!ctx) return;
-    const osc = ctx.createOscillator();
+    const freq = musicFreq(midi);
+    const end = start + dur + 0.55;
     const gain = ctx.createGain();
-    osc.type = type || 'sine';
-    osc.frequency.setValueAtTime(freq, start);
-    osc.detune.value = detune || 0;
     gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.linearRampToValueAtTime(volume, start + 1.1);
-    gain.gain.linearRampToValueAtTime(0.0001, start + dur + 0.5);
-    osc.connect(gain);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume * 0.34), start + Math.max(0.14, dur * 0.92));
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
     gain.connect(ctx._musicInput);
-    osc.start(start);
-    osc.stop(start + dur + 0.55);
-    osc.onended = () => { try { gain.disconnect(); } catch (e) {} };
-  }
-
-  function scheduleMusicLoop() {
-    if (!musicCtx || !musicPlaying) return;
-    const start = musicCtx.currentTime + 0.08;
-    const beat = 0.72;
-    const chordLen = beat * 4;
-    MUSIC_CHORDS.forEach((chord, ci) => {
-      const t0 = start + ci * chordLen;
-      chord.notes.forEach((freq, i) => {
-        musicPad(freq / 2, t0, chordLen, i === 0 ? 0.04 : 0.03, i === 0 ? 'sine' : 'triangle', (i - 1) * 5);
-      });
-      musicTone(chord.bass, t0, chordLen * 0.9, 0.07, 'sine');
-      for (let step = 0; step < 4; step++) {
-        musicTone(chord.notes[step % chord.notes.length], t0 + step * (chordLen / 4), 0.85, 0.028, 'triangle');
-      }
+    const recipe = partials >= 3
+      ? [[1, 1, 'triangle'], [2, 0.22, 'sine'], [3, 0.07, 'sine']]
+      : [[1, 1, 'triangle'], [2, 0.16, 'sine']];
+    let last = null;
+    recipe.forEach(([ratio, level, type], i) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq * ratio, start);
+      g.gain.setValueAtTime(level, start);
+      osc.connect(g);
+      g.connect(gain);
+      osc.start(start);
+      osc.stop(end + 0.05);
+      osc.onended = () => {
+        try { g.disconnect(); } catch (e) {}
+        if (i === recipe.length - 1) { try { gain.disconnect(); } catch (e) {} }
+      };
+      last = osc;
     });
-    const loopMs = Math.max(800, (chordLen * MUSIC_CHORDS.length - 0.5) * 1000);
-    musicLoopTimer = setTimeout(scheduleMusicLoop, loopMs);
+    return last;
+  }
+
+  function scheduleMusicLoop(startAt) {
+    if (!musicCtx || !musicPlaying) return;
+    const ctx = musicCtx;
+    const start = Math.max(Number(startAt) || 0, ctx.currentTime + 0.08);
+    const step = MUSIC_STEP_SEC;
+    MUSIC_MELODY.forEach(([at, len, midi]) => {
+      // Верхние ноты (E6) звучат резче — чуть тише; опорные длинные — чуть громче.
+      const vol = midi >= 84 ? 0.068 : (midi <= 71 ? 0.096 : 0.088);
+      musicNote(midi, start + at * step, len * step, vol, 3);
+    });
+    MUSIC_INNER.forEach(([at, len, midi]) => {
+      musicNote(midi, start + at * step, len * step, 0.042, 2);
+    });
+    MUSIC_BASS.forEach(([at, len, midi]) => {
+      // Перекрёстные высокие ноты левой руки (переход перед возвратом темы) ведём как мелодию.
+      if (midi >= 72) musicNote(midi, start + at * step, len * step, 0.08, 3);
+      else musicNote(midi, start + at * step, len * step, midi <= 45 ? 0.062 : 0.05, 2);
+    });
+    const loopDur = MUSIC_LOOP_STEPS * step;
+    const nextStart = start + loopDur;
+    const waitMs = Math.max(60, (nextStart - ctx.currentTime - 0.25) * 1000);
+    musicLoopTimer = setTimeout(() => {
+      if (!musicPlaying || !musicCtx) return;
+      const t = musicCtx.currentTime + 0.12;
+      scheduleMusicLoop(nextStart > t ? nextStart : t);
+    }, waitMs);
   }
 
   function renderMusicButton() {
