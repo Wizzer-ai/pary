@@ -92,15 +92,37 @@ jobs:
           print('ai-config.js prepared, shared keys:', len(keys))
 
           room = os.environ.get('PARY_NET_ROOM', '').strip()
-          pin_hash = os.environ.get('PARY_ADMIN_PIN_HASH', '').strip().lower()
+          # Пароль админ-панели хранится только как хеш:
+          #   pbkdf2$sha256$<итерации>$<соль base64>$<хеш hex> — новый формат (регистр важен);
+          #   <64 hex> — старый SHA-256 без соли (поддерживается для совместимости).
+          pin_hash_raw = os.environ.get('PARY_ADMIN_PIN_HASH', '').strip()
+          if pin_hash_raw.startswith('pbkdf2$'):
+              parts = pin_hash_raw.split('$')
+              ok_iters = False
+              if len(parts) == 5 and parts[0] == 'pbkdf2' and parts[1] == 'sha256':
+                  try:
+                      iters = int(parts[2])
+                  except ValueError:
+                      iters = 0
+                  ok_iters = 100000 <= iters <= 5000000
+              if not (ok_iters and len(parts) == 5
+                      and re.match(r'^[A-Za-z0-9+/_-]{16,64}={0,2}$', parts[3])
+                      and re.match(r'^[0-9a-fA-F]{64}$', parts[4])):
+                  raise SystemExit('PARY_ADMIN_PIN_HASH: неверный формат PBKDF2-хеша')
+              pin_hash = pin_hash_raw
+          else:
+              pin_hash = pin_hash_raw.lower()
+              if pin_hash and not re.match(r'^[0-9a-f]{64}$', pin_hash):
+                  raise SystemExit('PARY_ADMIN_PIN_HASH: ожидается PBKDF2-хеш или 64 hex-символа SHA-256')
           p = pathlib.Path('_site/admin-config.js')
           s = p.read_text(encoding='utf-8')
-          s, n1 = re.subn(r"room: '[^']*'", "room: '" + room + "'", s, count=1)
-          s, n2 = re.subn(r"pinHash: '[^']*'", "pinHash: '" + pin_hash + "'", s, count=1)
+          s, n1 = re.subn(r"room: '[^']*'", lambda m: "room: '" + room + "'", s, count=1)
+          s, n2 = re.subn(r"pinHash: '[^']*'", lambda m: "pinHash: '" + pin_hash + "'", s, count=1)
           if n1 != 1 or n2 != 1:
               raise SystemExit('room/pinHash not found in admin-config.js')
           p.write_text(s, encoding='utf-8')
-          print('admin-config.js prepared, room present:', bool(room), 'pin hash present:', bool(pin_hash))
+          print('admin-config.js prepared, room present:', bool(room), 'pin hash present:', bool(pin_hash),
+                'format:', 'pbkdf2' if pin_hash.startswith('pbkdf2$') else ('sha256' if pin_hash else 'none'))
           PY
 
       - name: Prepare APK version info

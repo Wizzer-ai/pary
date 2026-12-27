@@ -7,19 +7,19 @@
   <meta name="robots" content="noindex, nofollow">
   <title>Пары — админ-панель</title>
   <link rel="icon" type="image/png" href="icons/icon-192.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=30">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="admin.css">
+  <link rel="stylesheet" href="admin.css?v=30">
 </head>
 <body class="admin-body">
-  <!-- Вход по PIN -->
+  <!-- Вход по паролю -->
   <div class="admin-login" id="adminLogin">
     <div class="admin-login-card">
       <div class="admin-logo">🛠️</div>
       <h1>Админ-панель «Пары»</h1>
       <label class="field">
-        <span>PIN администратора</span>
-        <input type="password" id="adminPinInput" inputmode="numeric" autocomplete="off" placeholder="••••••">
+        <span>Пароль администратора</span>
+        <input type="password" id="adminPinInput" autocomplete="current-password" placeholder="••••••••" maxlength="256" autocapitalize="off" spellcheck="false">
       </label>
       <p class="form-error" id="adminLoginError" hidden></p>
       <button type="button" class="btn btn-primary btn-block" id="adminLoginBtn">Войти</button>
@@ -227,9 +227,9 @@
     </main>
   </div>
 
-  <script src="admin-config.js" defer></script>
+  <script src="admin-config.js?v=30" defer></script>
   <script src="net.js" defer></script>
   <script src="vendor/leaflet/leaflet.js" defer></script>
-  <script src="admin.js" defer></script>
+  <script src="admin.js?v=30" defer></script>
 </body>
 </html>

@@ -335,16 +335,121 @@
     return cmd;
   }
 
-  // ---------------- Вход по PIN ----------------
-  async function verifyPin(pin) {
-    const lib = netLib();
-    const hash = String(config().pinHash || '').trim().toLowerCase();
-    if (!hash) return true;
-    if (!lib) return false;
+  // ---------------- Вход по паролю и защита от перебора ----------------
+  // В admin-config.js хранится только хеш пароля (секрет PARY_ADMIN_PIN_HASH).
+  // Новый формат: pbkdf2$sha256$<итерации>$<соль base64>$<хеш hex>.
+  // Старый формат (64 hex-символа SHA-256 без соли) поддерживается, пока не задан новый пароль.
+  const ADMIN_GUARD_KEY = 'pary.admin.guard.v1';
+  const ADMIN_MAX_FAILS = 5;                 // попыток до первой блокировки
+  const ADMIN_LOCK_BASE_MS = 5 * 60 * 1000;  // 5 минут, дальше 10, 20, 40, максимум 60
+  const ADMIN_LOCK_MAX_MS = 60 * 60 * 1000;
+  const ADMIN_ATTEMPT_DELAY_MS = 350;
+  let loginTimer = null;
+  let loginBusy = false;
+
+  function loadGuard() {
     try {
-      const got = await lib.sha256Hex(String(pin || ''));
-      return got.toLowerCase() === hash;
-    } catch (e) { return false; }
+      const o = JSON.parse(localStorage.getItem(ADMIN_GUARD_KEY) || 'null');
+      if (o && typeof o === 'object') {
+        return { fails: Math.max(0, Number(o.fails) || 0), lockUntil: Math.max(0, Number(o.lockUntil) || 0) };
+      }
+    } catch (e) {}
+    return { fails: 0, lockUntil: 0 };
+  }
+  function saveGuard(g) {
+    try {
+      const clean = { fails: Math.max(0, Number(g && g.fails) || 0), lockUntil: Math.max(0, Number(g && g.lockUntil) || 0) };
+      localStorage.setItem(ADMIN_GUARD_KEY, JSON.stringify(clean));
+    } catch (e) {}
+  }
+  function guardRemainingMs(g, now) {
+    const until = Number(g && g.lockUntil) || 0;
+    const t = Number(now) || Date.now();
+    return until > t ? until - t : 0;
+  }
+  function lockMsForFails(fails) {
+    const n = Math.max(0, Number(fails) || 0);
+    if (n < ADMIN_MAX_FAILS) return 0;
+    const extra = Math.min(4, n - ADMIN_MAX_FAILS);
+    return Math.min(ADMIN_LOCK_MAX_MS, ADMIN_LOCK_BASE_MS * Math.pow(2, extra));
+  }
+  function fmtWait(ms) {
+    const total = Math.max(1, Math.ceil((Number(ms) || 0) / 1000));
+    const m = Math.floor(total / 60), s = total % 60;
+    return m > 0 ? m + ' мин ' + (s < 10 ? '0' + s : s) + ' с' : total + ' с';
+  }
+  function setLoginLockedUi(ms) {
+    const btn = $('adminLoginBtn');
+    const input = $('adminPinInput');
+    const locked = ms > 0;
+    if (btn) btn.disabled = locked;
+    if (input) input.disabled = locked;
+    if (loginTimer) { clearTimeout(loginTimer); loginTimer = null; }
+    if (!locked) { showLoginError(''); return; }
+    showLoginError('Слишком много попыток. Повторите через ' + fmtWait(ms) + '.');
+    loginTimer = setTimeout(() => {
+      loginTimer = null;
+      const left = guardRemainingMs(loadGuard(), Date.now());
+      if (left > 0) { setLoginLockedUi(left); return; }
+      const b = $('adminLoginBtn'), i = $('adminPinInput');
+      if (b) b.disabled = false;
+      if (i) i.disabled = false;
+      showLoginError('');
+    }, Math.min(1000, Math.max(250, ms)));
+  }
+  function fromBase64Bytes(str) {
+    let b = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (b.length % 4) b += '=';
+    const atobFn = (typeof atob === 'function') ? atob : (window.atob || null);
+    const bin = atobFn(b);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+  function timingSafeEqualHex(a, b) {
+    const x = String(a || ''), y = String(b || '');
+    if (x.length !== y.length) return false;
+    let diff = 0;
+    for (let i = 0; i < x.length; i++) diff |= x.charCodeAt(i) ^ y.charCodeAt(i);
+    return diff === 0;
+  }
+  async function pbkdf2Hex(password, saltBytes, iterations) {
+    const c = (window.crypto && window.crypto.subtle) ? window.crypto : (typeof crypto !== 'undefined' && crypto.subtle ? crypto : null);
+    if (!c) throw new Error('crypto is not available');
+    const enc = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+    if (!enc) throw new Error('TextEncoder is not available');
+    const key = await c.subtle.importKey('raw', enc.encode(String(password || '')), 'PBKDF2', false, ['deriveBits']);
+    const bits = await c.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations: iterations }, key, 256);
+    return Array.from(new Uint8Array(bits)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function verifyPassword(password) {
+    const raw = String(config().pinHash || '').trim();
+    if (!raw) return !config().room; // без сети (локально) вход открыт; в сети без пароля вход закрыт
+    const pw = String(password || '');
+    if (!pw || pw.length > 256) return false;
+    if (raw.indexOf('pbkdf2$sha256$') === 0) {
+      const parts = raw.split('$');
+      if (parts.length !== 5) return false;
+      const iterations = Number(parts[2]);
+      if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 5000000) return false;
+      try {
+        const salt = fromBase64Bytes(parts[3]);
+        const expected = String(parts[4] || '').toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(expected)) return false;
+        const got = await pbkdf2Hex(pw, salt, iterations);
+        return timingSafeEqualHex(got, expected);
+      } catch (e) { return false; }
+    }
+    // Старый формат: SHA-256 без соли.
+    const legacy = raw.toLowerCase();
+    const lib = netLib();
+    if (/^[0-9a-f]{64}$/.test(legacy) && lib && typeof lib.sha256Hex === 'function') {
+      try {
+        const got = await lib.sha256Hex(pw);
+        return timingSafeEqualHex(String(got).toLowerCase(), legacy);
+      } catch (e) { return false; }
+    }
+    return false;
   }
   function showLoginError(text) {
     const el = $('adminLoginError');
@@ -353,13 +458,41 @@
     el.hidden = !text;
   }
   async function tryLogin() {
-    const pin = $('adminPinInput') ? $('adminPinInput').value : '';
-    if (String(config().pinHash || '').trim() && !pin) return showLoginError('Введите PIN');
-    const ok = await verifyPin(pin);
-    if (!ok) return showLoginError('Неверный PIN');
-    showLoginError('');
-    try { sessionStorage.setItem('pary.admin.ok', '1'); } catch (e) {}
-    unlock();
+    if (loginBusy) return;
+    const now = Date.now();
+    const g = loadGuard();
+    const left = guardRemainingMs(g, now);
+    if (left > 0) { setLoginLockedUi(left); return; }
+    const input = $('adminPinInput');
+    const password = input ? input.value : '';
+    if (String(config().pinHash || '').trim() && !password) return showLoginError('Введите пароль');
+    loginBusy = true;
+    const btn = $('adminLoginBtn');
+    if (btn) btn.disabled = true;
+    try {
+      // Пауза перед проверкой: перебор вручную и скриптом через интерфейс становится медленным.
+      await new Promise((resolve) => setTimeout(resolve, ADMIN_ATTEMPT_DELAY_MS));
+      const ok = await verifyPassword(password);
+      if (!ok) {
+        const fails = (Number(g.fails) || 0) + 1;
+        const lockMs = lockMsForFails(fails);
+        saveGuard({ fails: fails, lockUntil: lockMs ? Date.now() + lockMs : 0 });
+        if (input) input.value = '';
+        if (lockMs) { setLoginLockedUi(lockMs); return; }
+        if (btn) btn.disabled = false;
+        showLoginError('Неверный пароль. Осталось попыток: ' + Math.max(0, ADMIN_MAX_FAILS - fails) + '.');
+        return;
+      }
+      saveGuard({ fails: 0, lockUntil: 0 });
+      if (loginTimer) { clearTimeout(loginTimer); loginTimer = null; }
+      showLoginError('');
+      if (input) input.value = '';
+      if (btn) btn.disabled = false;
+      try { sessionStorage.setItem('pary.admin.ok', '1'); } catch (e) {}
+      unlock();
+    } finally {
+      loginBusy = false;
+    }
   }
   function unlock() {
     const login = $('adminLogin');
@@ -377,6 +510,8 @@
   function logout() {
     try { sessionStorage.removeItem('pary.admin.ok'); } catch (e) {}
     if (mesh) { try { mesh.stop(); } catch (e) {} mesh = null; }
+    if ($('adminPinInput')) $('adminPinInput').value = '';
+    showLoginError('');
     if ($('adminApp')) $('adminApp').hidden = true;
     if ($('adminLogin')) $('adminLogin').hidden = false;
   }
@@ -1285,12 +1420,16 @@
     updateGeoForm();
     let unlocked = false;
     try { unlocked = sessionStorage.getItem('pary.admin.ok') === '1'; } catch (e) {}
-    if (unlocked) unlock();
+    if (unlocked) { unlock(); return; }
+    const left = guardRemainingMs(loadGuard(), Date.now());
+    if (left > 0) setLoginLockedUi(left);
   }
 
   // Экспорт для тестов/отладки
   window.ParyAdmin = {
-    verifyPin, fmtAgo, fmtDistance, deviceLabel, fmtDateTime, plural,
+    verifyPassword, verifyPin: verifyPassword, pbkdf2Hex, loadGuard, saveGuard, tryLogin, logout,
+    guardRemainingMs, lockMsForFails, ADMIN_GUARD_KEY, ADMIN_MAX_FAILS, ADMIN_LOCK_BASE_MS, ADMIN_LOCK_MAX_MS,
+    fmtAgo, fmtDistance, deviceLabel, fmtDateTime, plural,
     sendNews, deleteNewsById, newsRecipientsCount,
     sendUpdateAll, loadLatestUpdateInfo, updateStats, appVersionText, normalizeLatestUpdate,
     readGeoPoint, geoMapDevices, geoMapStats, renderGeoMap, fitMapToDevices, centerMapOnAlmalyk,
