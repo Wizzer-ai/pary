@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css?v=34">
+  <link rel="stylesheet" href="styles.css?v=35">
 </head>
 <body>
   <div class="app" id="app">
@@ -144,13 +144,21 @@
         </div>
 
         <div class="card map-share">
-          <label class="map-share-label" for="mapShareLink">Ссылка на карту</label>
+          <label class="map-share-label" for="mapShareLink">Ваша ссылка на карту</label>
           <div class="map-share-row">
             <input type="text" id="mapShareLink" class="map-share-input" readonly value="">
             <button type="button" class="btn btn-outline btn-sm" id="mapCopyBtn">Скопировать</button>
           </div>
+          <p class="muted small map-share-hint">Кто откроет вашу ссылку, увидит вас и других участников вашей карты.</p>
           <div class="share-actions">
             <button type="button" class="btn btn-primary btn-sm" id="mapShareBtn">Поделиться картой</button>
+          </div>
+        </div>
+
+        <div class="card map-share" id="mapJoinedCard" hidden>
+          <p class="muted small" id="mapJoinedText"></p>
+          <div class="share-actions">
+            <button type="button" class="btn btn-outline btn-sm" id="mapLeaveJoinedBtn">Выйти из чужих карт</button>
           </div>
         </div>
 
@@ -170,7 +178,7 @@
           </div>
           <label class="check-row map-share-toggle">
             <input type="checkbox" id="mapShareToggle" checked>
-            <span>Показывать моё местоположение на общей карте</span>
+            <span>Показывать моё местоположение на карте</span>
           </label>
         </div>
 
@@ -659,7 +667,7 @@
           <p class="muted small" id="geoInfoText"></p>
           <label class="check-row">
             <input type="checkbox" id="geoShareToggle" checked>
-            <span>Показывать моё местоположение на общей карте</span>
+            <span>Показывать моё местоположение на карте</span>
           </label>
           <button type="button" class="btn btn-outline btn-block" id="geoCheckBtn">📍 Проверить, где я</button>
         </section>
@@ -772,12 +780,12 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=34" defer></script>
-  <script src="preset.js?v=34" defer></script>
-  <script src="ai-config.js?v=34" defer></script>
-  <script src="admin-config.js?v=34" defer></script>
-  <script src="net.js?v=34" defer></script>
-  <script src="vendor/leaflet/leaflet.js?v=34" defer></script>
-  <script src="app.js?v=34" defer></script>
+  <script src="vendor/qrcode.js?v=35" defer></script>
+  <script src="preset.js?v=35" defer></script>
+  <script src="ai-config.js?v=35" defer></script>
+  <script src="admin-config.js?v=35" defer></script>
+  <script src="net.js?v=35" defer></script>
+  <script src="vendor/leaflet/leaflet.js?v=35" defer></script>
+  <script src="app.js?v=35" defer></script>
 </body>
 </html>

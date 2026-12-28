@@ -73,6 +73,10 @@
     const id = Uint8Array.of((packetId >> 8) & 255, packetId & 255);
     return packet(0x82, [id, encodeString(topic), Uint8Array.of(0)]);
   }
+  function buildUnsubscribe(packetId, topic) {
+    const id = Uint8Array.of((packetId >> 8) & 255, packetId & 255);
+    return packet(0xa2, [id, encodeString(topic)]);
+  }
   function buildPublish(topic, payload, retain) {
     return packet(retain ? 0x31 : 0x30, [encodeString(topic), utf8Bytes(payload)]);
   }
@@ -236,6 +240,12 @@
     subscribe(topic) {
       this.topics.add(topic);
       if (this.connected) this._sendSubscribe(topic);
+    }
+    unsubscribe(topic) {
+      this.topics.delete(topic);
+      if (!this.connected || !this.ws) return;
+      const id = this.packetId = (this.packetId % 65000) + 1;
+      try { this.ws.send(buildUnsubscribe(id, topic)); } catch (e) {}
     }
     publish(topic, payload, retain) {
       if (typeof payload !== 'string') payload = JSON.stringify(payload);
@@ -567,6 +577,126 @@
     };
   }
 
+  // ---------------- Карта друзей: личные круги по ссылкам ----------------
+  // Круг — случайный идентификатор из личной ссылки #map=<circle>. Устройство
+  // подписывается только на свои круги (личный и те, по чьим ссылкам перешло)
+  // и публикует в них только мини-снимок для карты (имя, группа, статус и
+  // точка) в топик pary/v1/map/<circle>/peers/<deviceId> — без расписания,
+  // долгов, заметок и журнала действий. Участники одного круга видят друг
+  // друга, устройства из общей комнаты и чужих кругов на карту не попадают.
+  const MAP_TOPIC_PREFIX = 'pary/v1/map/';
+  const MAP_CIRCLE_RE = /^[A-Za-z0-9_-]{6,64}$/;
+  function validMapCircle(value) {
+    const v = String(value == null ? '' : value).trim();
+    return MAP_CIRCLE_RE.test(v) ? v : '';
+  }
+  function connectMap(opts) {
+    opts = opts || {};
+    const brokers = Array.isArray(opts.brokers) ? opts.brokers.filter(Boolean) : [];
+    const handlers = {
+      onPeer: opts.onPeer || function () {},
+      onStatus: opts.onStatus || function () {}
+    };
+    const clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'pary_client';
+    const conns = [];
+    const status = new Map();
+    let circles = [];
+    let lastSnapshot = null;
+    let stopped = false;
+
+    function emitStatus() {
+      const connected = [...status.entries()].filter(([, v]) => v).map(([k]) => k);
+      handlers.onStatus({ connected: connected.length > 0, connectedBrokers: connected, total: conns.length });
+    }
+    function topicFor(circle) {
+      return MAP_TOPIC_PREFIX + circle + '/peers/+';
+    }
+    function publishTo(conn, snapshot, circle, retain) {
+      const topic = MAP_TOPIC_PREFIX + circle + '/peers/' + snapshot.deviceId;
+      conn.publish(topic, Object.assign({}, snapshot, { circle }), retain);
+    }
+    function publishCleared(conn, circle, deviceId) {
+      if (!deviceId) return;
+      const topic = MAP_TOPIC_PREFIX + circle + '/peers/' + deviceId;
+      conn.publish(topic, { v: 1, circle, deviceId, cleared: true, updatedAt: Date.now() }, true);
+    }
+
+    if (!brokers.length) {
+      handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
+    } else {
+      brokers.forEach((url, idx) => {
+        const conn = new MqttConnection(url, {
+          clientId: (clientId + '_m' + idx).slice(0, 23),
+          WebSocket: opts.WebSocket,
+          onStatus: (up) => {
+            status.set(url, up);
+            emitStatus();
+          },
+          onConnect: () => {
+            circles.forEach((c) => conn.subscribe(topicFor(c)));
+            if (lastSnapshot && lastSnapshot.deviceId) {
+              circles.forEach((c) => publishTo(conn, lastSnapshot, c, true));
+            }
+          },
+          onPublish: (topic, payload) => {
+            if (!topic.startsWith(MAP_TOPIC_PREFIX)) return;
+            const rest = topic.slice(MAP_TOPIC_PREFIX.length);
+            const parts = rest.split('/');
+            if (parts.length !== 3 || parts[1] !== 'peers' || !parts[2]) return;
+            const circle = validMapCircle(parts[0]);
+            if (!circle || !circles.includes(circle)) return;
+            let data;
+            try { data = JSON.parse(payload); } catch (e) { return; }
+            if (!data || typeof data !== 'object' || data.v !== 1 || !data.deviceId) return;
+            const devId = String(data.deviceId).slice(0, 64);
+            if (devId !== parts[2]) return;
+            if (data.circle !== undefined && String(data.circle) !== circle) return;
+            handlers.onPeer(data, circle);
+          }
+        });
+        conns.push(conn);
+        conn.connect();
+      });
+    }
+
+    return {
+      isConnected() { return [...status.values()].some(Boolean); },
+      circles() { return circles.slice(); },
+      setCircles(list) {
+        if (stopped) return;
+        const next = [];
+        (Array.isArray(list) ? list : []).forEach((raw) => {
+          const c = validMapCircle(raw);
+          if (c && !next.includes(c)) next.push(c);
+        });
+        const added = next.filter((c) => !circles.includes(c));
+        const removed = circles.filter((c) => !next.includes(c));
+        circles = next;
+        conns.forEach((conn) => {
+          added.forEach((c) => conn.subscribe(topicFor(c)));
+          if (lastSnapshot && lastSnapshot.deviceId) {
+            added.forEach((c) => publishTo(conn, lastSnapshot, c, true));
+          }
+          removed.forEach((c) => {
+            conn.unsubscribe(topicFor(c));
+            publishCleared(conn, c, lastSnapshot && lastSnapshot.deviceId);
+          });
+        });
+      },
+      publishMap(snapshot) {
+        if (stopped || !snapshot || !snapshot.deviceId) return;
+        lastSnapshot = snapshot;
+        conns.forEach((conn) => {
+          circles.forEach((c) => publishTo(conn, snapshot, c, true));
+        });
+      },
+      stop() {
+        stopped = true;
+        conns.forEach((c) => c.close());
+      }
+    };
+  }
+
   // SHA-256 в hex (для PIN админ-панели)
   async function sha256Hex(text) {
     const data = utf8Bytes(text);
@@ -583,6 +713,9 @@
   const ParyNet = {
     version: 1,
     connect,
+    connectMap,
+    validMapCircle,
+    MAP_TOPIC_PREFIX,
     MqttConnection,
     distanceMeters,
     normalizeGeo,
@@ -597,7 +730,7 @@
     sha256Hex,
     __test: {
       encodeRemainingLength, decodeRemainingLength, encodeString,
-      buildConnect, buildSubscribe, buildPublish, buildPingreq, buildDisconnect, parsePublish
+      buildConnect, buildSubscribe, buildUnsubscribe, buildPublish, buildPingreq, buildDisconnect, parsePublish
     }
   };
 

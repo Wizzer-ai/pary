@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-27.34';
+  const WEB_BUILD = '2026-12-28.35';
   // Короткие публичные адреса (редирект на сайт): без длинных ссылок в шаринге и интерфейсе.
   const SHORT_SITE_URL = 'https://is.gd/pary25';
   const SHORT_APK_URL = 'https://is.gd/pary25apk';
@@ -302,16 +302,48 @@
   const DEVICE_KEY = 'pary.device.v1';
   const ARRIVAL_KEY = 'pary.arrival.v1';
   const NEWS_KEY = 'pary.news.v1';
+  const MAP_CIRCLE_KEY = 'pary.map.circle.v1';
+  const MAP_JOINED_KEY = 'pary.map.joined.v1';
+  const MAP_CIRCLE_RE = /^[A-Za-z0-9_-]{6,64}$/;
   const MAX_EVENTS = 40;
   const GEO_FRESH_MS = 10 * 60 * 1000;
   const ARRIVAL_COOLDOWN_MS = 20 * 60 * 1000;
   const ARRIVAL_EXIT_MARGIN_M = 50;
 
-  // Ссылка на карту: ?map=<room>#map открывает раздел «Карта» и подключает
-  // устройство к той же комнате сети, даже если локальная настройка другая.
-  function sanitizeMapRoom(value) {
+  // Карта друзей: у каждого устройства свой личный круг (случайный id).
+  // Ссылка #map=<circle> открывает раздел «Карта» и присоединяет к кругу
+  // того, кто её прислал: участники круга видят друг друга, остальные — нет.
+  function sanitizeMapCircle(value) {
     const v = String(value || '').trim();
-    return /^[A-Za-z0-9_-]{4,80}$/.test(v) ? v : '';
+    return MAP_CIRCLE_RE.test(v) ? v : '';
+  }
+  function randomMapCircleId() {
+    const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+    let out = 'c';
+    try {
+      const arr = new Uint8Array(20);
+      (window.crypto || window.msCrypto).getRandomValues(arr);
+      for (let i = 0; i < arr.length; i++) out += chars[arr[i] % chars.length];
+    } catch (e) {
+      for (let i = 0; i < 20; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return out;
+  }
+  let personalMapCircleMem = '';
+  function personalMapCircle() {
+    try {
+      let c = sanitizeMapCircle(localStorage.getItem(MAP_CIRCLE_KEY));
+      if (!c) {
+        c = personalMapCircleMem || randomMapCircleId();
+        localStorage.setItem(MAP_CIRCLE_KEY, c);
+      } else {
+        personalMapCircleMem = c;
+      }
+      return c;
+    } catch (e) {
+      if (!personalMapCircleMem) personalMapCircleMem = randomMapCircleId();
+      return personalMapCircleMem;
+    }
   }
   function readMapParamFromUrl() {
     const href = (typeof location !== 'undefined' && location && location.href) ? String(location.href) : '';
@@ -331,7 +363,7 @@
     });
     return found;
   }
-  function readMapHashRoom() {
+  function readMapHashCircle() {
     let h = '';
     try { h = String((typeof location !== 'undefined' && location && location.hash) || ''); } catch (e) { return null; }
     if (h === '#map' || h === '#map?' || h === '#map&') return null;
@@ -353,10 +385,9 @@
     }
     return null;
   }
-  const mapHashRoom = readMapHashRoom();
+  const mapHashCircle = readMapHashCircle();
   const mapUrlParam = readMapParamFromUrl();
-  let mapInviteRoom = mapUrlParam !== null ? sanitizeMapRoom(mapUrlParam)
-    : (mapHashRoom !== null ? sanitizeMapRoom(mapHashRoom) : '');
+  let mapInviteCircle = sanitizeMapCircle(mapHashCircle !== null ? mapHashCircle : '');
   function mapOpenFromUrl() {
     if (mapUrlParam !== null) return true;
     try {
@@ -370,7 +401,6 @@
     return c && typeof c === 'object' ? c : null;
   }
   function netRoom() {
-    if (mapInviteRoom) return mapInviteRoom;
     const c = netConfig();
     return c ? String(c.room || '').trim() : '';
   }
@@ -557,6 +587,8 @@
     updateGeoUI();
     scheduleFriendsMapRender();
     scheduleNetPublish();
+    // Снимок круга обновляем сразу: выключение показа должно убрать координаты без задержки.
+    publishMapSnapshot();
   }
   // Разрешение на геолокацию: в APK спрашиваем у Android (getStatus), в браузере — у Permissions API.
   function geoNativeGranted() {
@@ -992,6 +1024,8 @@
   let net = null;
   let netConnected = false;
   let netPubTimer = null;
+  let mapNet = null;
+  let mapNetConnected = false;
   function buildNetSnapshot() {
     const now = Date.now();
     const dist = geoDistance();
@@ -1059,9 +1093,9 @@
     try { net.publishSnapshot(buildNetSnapshot()); } catch (e) {}
   }
   function scheduleNetPublish() {
-    if (!net) return;
+    if (!net && !mapNet) return;
     if (netPubTimer) clearTimeout(netPubTimer);
-    netPubTimer = setTimeout(() => { netPubTimer = null; publishNetSnapshot(); }, 1200);
+    netPubTimer = setTimeout(() => { netPubTimer = null; publishNetSnapshot(); publishMapSnapshot(); }, 1200);
   }
   function updateNetStatusUI() {
     const el = $('netStatusText');
@@ -1084,7 +1118,6 @@
       onAiKey: (msg) => { applySharedAiKeyFromNet(msg); },
       onNews: (msg) => { applyNewsFromNet(msg); },
       onUpdate: (msg) => { applyAppUpdateFromNet(msg); },
-      onPeer: (snap) => { applyPeerFromNet(snap); },
       onPing: () => { publishNetSnapshot(); },
       onStatus: (st) => {
         netConnected = !!(st && st.connected);
@@ -1248,13 +1281,15 @@
   }
 
   // ---------------- Карта друзей (раздел «Карта») ----------------
-  // В разделе «Карта» показываются устройства из общей комнаты сети, у которых
-  // включён показ местоположения (geo.share). Своя точка видна, только пока
-  // включён тот же переключатель. Ссылка на карту открывает раздел и комнату.
+  // В разделе «Карта» показываются только участники личных кругов: своего
+  // (ссылка устройства) и кругов, к которым устройство присоединилось по
+  // ссылке #map=<circle>. Устройства из общей комнаты сети (для админ-панели)
+  // на карту друзей не попадают. geo.share выключает показ точки.
   const FRIENDS_MAP_CENTER = { lat: 40.8447, lon: 69.5983, zoom: 13 };
   const FRIENDS_MAP_STALE_MS = 30 * 60 * 1000;
   const FRIENDS_ONLINE_MS = 3 * 60 * 1000;
-  const friends = new Map(); // deviceId -> последний снимок устройства из сети
+  const mapPeers = new Map(); // 'circle|deviceId' -> последний снимок устройства в круге
+  let joinedMapCircles = [];
   let friendsMap = null;
   let friendsOverlayLayer = null;
   let friendsMarkersLayer = null;
@@ -1263,6 +1298,125 @@
   let friendsMapTileFailed = false;
   let friendsMapTileLoaded = false;
   let friendsMapRenderTimer = null;
+
+  function loadJoinedMapCircles() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(MAP_JOINED_KEY) || '[]');
+      if (!Array.isArray(arr)) return [];
+      const own = personalMapCircle();
+      const out = [];
+      arr.forEach((it) => {
+        const id = sanitizeMapCircle(typeof it === 'string' ? it : (it && it.id));
+        if (id && id !== own && !out.some((x) => x.id === id)) out.push({ id, joinedAt: Number(it && it.joinedAt) || 0 });
+      });
+      return out;
+    } catch (e) { return []; }
+  }
+  joinedMapCircles = loadJoinedMapCircles();
+  function saveJoinedMapCircles() {
+    try { localStorage.setItem(MAP_JOINED_KEY, JSON.stringify(joinedMapCircles)); } catch (e) {}
+  }
+  function activeMapCircles() {
+    const own = personalMapCircle();
+    const out = [own];
+    joinedMapCircles.forEach((c) => { if (c && c.id && !out.includes(c.id)) out.push(c.id); });
+    return out;
+  }
+  function mapNetAvailable() {
+    const c = netConfig();
+    const brokers = c && Array.isArray(c.brokers) ? c.brokers.filter(Boolean) : [];
+    return !!(brokers.length && window.ParyNet && typeof window.ParyNet.connectMap === 'function');
+  }
+  function buildMapSnapshot() {
+    const now = Date.now();
+    const permState = geoEffectiveState();
+    const geo = {
+      share: !!geoShare,
+      perm: permState,
+      permGranted: permState === 'granted',
+      lastTryAt: geoLastTryAt || 0
+    };
+    if (geoLastError) geo.lastError = { code: geoLastError.code, text: geoLastError.text, at: geoLastError.at };
+    if (lastPos && geoShare) {
+      const dist = geoDistance();
+      geo.lastLat = lastPos.lat;
+      geo.lastLon = lastPos.lon;
+      geo.lastAt = lastPos.at;
+      geo.distance = dist;
+      geo.inside = dist !== null && dist <= geoConfig.radius;
+    }
+    return {
+      v: 1,
+      deviceId: getDeviceId(),
+      name: String(state.profile && state.profile.name || '').slice(0, 60),
+      group: String(state.profile && state.profile.group || '').slice(0, 60),
+      platform: window.ParyNative ? 'android' : 'web',
+      updatedAt: now,
+      geo
+    };
+  }
+  function publishMapSnapshot() {
+    if (!mapNet) return;
+    try { mapNet.publishMap(buildMapSnapshot()); } catch (e) {}
+  }
+  function applyMapCirclesToNet() {
+    if (mapNet && typeof mapNet.setCircles === 'function') {
+      try { mapNet.setCircles(activeMapCircles()); } catch (e) {}
+    }
+    publishMapSnapshot();
+  }
+  function setupMapNet() {
+    if (!mapNetAvailable()) { scheduleFriendsMapRender(); return; }
+    const c = netConfig();
+    mapNet = window.ParyNet.connectMap({
+      brokers: Array.isArray(c.brokers) ? c.brokers : [],
+      clientId: getDeviceId(),
+      deviceId: getDeviceId(),
+      onPeer: (snap, circle) => { applyMapPeerFromNet(snap, circle); },
+      onStatus: (st) => {
+        mapNetConnected = !!(st && st.connected);
+        if (mapNetConnected) publishMapSnapshot();
+        scheduleFriendsMapRender();
+      }
+    });
+    applyMapCirclesToNet();
+    setInterval(() => { if (document.visibilityState === 'visible') publishMapSnapshot(); }, 60000);
+  }
+  function joinMapCircle(value) {
+    const circle = sanitizeMapCircle(value);
+    if (!circle) return false;
+    // Личный круг никогда не совпадает с общей комнатой; старую ссылку с id
+    // общей комнаты не превращаем в круг (она просто открывает раздел «Карта»).
+    if (circle === personalMapCircle() || circle === netRoom() || joinedMapCircles.some((c) => c.id === circle)) return false;
+    joinedMapCircles.push({ id: circle, joinedAt: Date.now() });
+    saveJoinedMapCircles();
+    applyMapCirclesToNet();
+    scheduleFriendsMapRender();
+    return true;
+  }
+  function leaveJoinedMapCircles() {
+    if (!joinedMapCircles.length) return 0;
+    const left = joinedMapCircles.map((c) => c.id);
+    joinedMapCircles = [];
+    saveJoinedMapCircles();
+    // Убираем чужие круги из сети (connectMap отправит retained-очистку) и с карты.
+    applyMapCirclesToNet();
+    left.forEach((circle) => {
+      [...mapPeers.keys()].forEach((key) => { if (key.indexOf(circle + '|') === 0) mapPeers.delete(key); });
+    });
+    scheduleFriendsMapRender();
+    return left.length;
+  }
+  function mapPeerSnapshots() {
+    const active = new Set(activeMapCircles());
+    const latest = new Map();
+    mapPeers.forEach((p) => {
+      if (!p || !p.deviceId || !active.has(p.circle)) return;
+      const prev = latest.get(p.deviceId);
+      if (!prev || (Number(p.updatedAt) || 0) >= (Number(prev.updatedAt) || 0)) latest.set(p.deviceId, p);
+    });
+    return [...latest.values()];
+  }
 
   function friendShareOn(g) {
     if (!g || typeof g !== 'object') return false;
@@ -1313,13 +1467,20 @@
     const m = Number(d);
     return m >= 1000 ? (m / 1000).toFixed(1).replace('.', ',') + ' км' : m + ' м';
   }
-  function applyPeerFromNet(snap) {
+  function applyMapPeerFromNet(snap, circle) {
     if (!snap || typeof snap !== 'object' || (snap.v !== undefined && snap.v !== 1)) return false;
+    const c = sanitizeMapCircle(circle || (snap && snap.circle));
+    if (!c || !activeMapCircles().includes(c)) return false;
     const id = String(snap.deviceId || '').slice(0, 64);
     if (!id || id === getDeviceId()) return false;
-    const prev = friends.get(id);
+    const key = c + '|' + id;
+    if (snap.cleared === true) {
+      if (mapPeers.delete(key)) { scheduleFriendsMapRender(); return true; }
+      return false;
+    }
+    const prev = mapPeers.get(key);
     if (prev && (Number(prev.updatedAt) || 0) > (Number(snap.updatedAt) || 0)) return false;
-    friends.set(id, snap);
+    mapPeers.set(key, Object.assign({}, snap, { circle: c }));
     scheduleFriendsMapRender();
     return true;
   }
@@ -1349,7 +1510,7 @@
       geo: selfGeo
     };
     const all = [self];
-    friends.forEach((p) => { if (p && p.deviceId && p.deviceId !== myId) all.push(p); });
+    mapPeerSnapshots().forEach((p) => { if (p && p.deviceId && p.deviceId !== myId) all.push(p); });
     const out = [];
     all.forEach((p) => {
       const g = p.geo && typeof p.geo === 'object' ? p.geo : null;
@@ -1396,7 +1557,7 @@
   }
   function friendsMapStats(now, precomputed) {
     const list = precomputed || friendsMapDevices(now);
-    const totalPeers = 1 + friends.size;
+    const totalPeers = 1 + mapPeerSnapshots().length;
     const onMap = list.filter((d) => d.hasPoint).length;
     return {
       totalPeers,
@@ -1586,6 +1747,14 @@
       const link = mapShareLink();
       if (linkEl.value !== link) linkEl.value = link;
     }
+    const joinedCard = $('mapJoinedCard');
+    if (joinedCard) {
+      joinedCard.hidden = !joinedMapCircles.length;
+      const jt = $('mapJoinedText');
+      if (jt) jt.textContent = joinedMapCircles.length
+        ? 'Вы присоединились к картам по ссылкам: ' + joinedMapCircles.length + '. Участники этих карт видят друг друга.'
+        : '';
+    }
     const panel = typeof document.querySelector === 'function' ? document.querySelector('[data-tab="map"]') : null;
     const visible = !panel || !panel.hidden;
     let mapReady = !!friendsMap;
@@ -1617,15 +1786,15 @@
     const status = $('friendsMapStatus');
     if (status) {
       const parts = [];
-      if (!netRoom()) {
-        parts.push('Общая сеть не настроена — карта друзей недоступна.');
-      } else if (!stats.enabled) {
+      if (!stats.enabled) {
         parts.push('Пока никто не показывает местоположение.');
       } else {
         parts.push('На карте: ' + stats.onMap + ' из ' + stats.enabled + ' — те, кто включил показ местоположения.');
         if (stats.noPoint) parts.push('Без точки: ' + stats.noPoint + ' (нет разрешения или координаты ещё не получены).');
       }
       if (stats.hidden) parts.push('Не показывают местоположение: ' + stats.hidden + '.');
+      if (!mapNetAvailable()) parts.push('Сеть для карты друзей не настроена.');
+      if (mapNet && !mapNetConnected && !(typeof mapNet.isConnected === 'function' && mapNet.isConnected())) parts.push('Нет связи с сетью — пробуем снова.');
       if (visible && !mapReady) parts.push('Карта не загрузилась — список и координаты ниже.');
       if (visible && mapReady && friendsMapTileFailed) parts.push('Подложка OpenStreetMap не загрузилась — проверьте интернет; метки и список работают.');
       if (outside) parts.push('Вне видимой области карты: ' + outside + ' — нажмите «Показать всех».');
@@ -1686,10 +1855,10 @@
     return true;
   }
   function mapShareLink() {
-    const room = netRoom();
-    // Комнату кладём во фрагмент (#map=<room>): короткая ссылка is.gd перенаправляет
+    // Личная ссылка устройства: её круг случайный и не совпадает с общей комнатой сети.
+    // Круг кладём во фрагмент (#map=<circle>): короткая ссылка is.gd перенаправляет
     // на сайт, а фрагмент браузер сохраняет при редиректе (query-параметры теряются).
-    return SHORT_SITE_URL + '#map=' + encodeURIComponent(room || '1');
+    return SHORT_SITE_URL + '#map=' + encodeURIComponent(personalMapCircle());
   }
   async function copyMapShareLink() {
     const link = mapShareLink();
@@ -1735,9 +1904,19 @@
     const refreshBtn = $('friendsMapRefreshBtn');
     if (refreshBtn) refreshBtn.addEventListener('click', () => {
       publishNetSnapshot();
+      publishMapSnapshot();
       maybeRefreshGeo();
       renderFriendsMap();
       showToast('Карта обновлена');
+    });
+    const leaveBtn = $('mapLeaveJoinedBtn');
+    if (leaveBtn) leaveBtn.addEventListener('click', () => {
+      const left = leaveJoinedMapCircles();
+      if (left) {
+        logEvent('map', 'Вышел из чужих карт: ' + left);
+        showToast('Вы вышли из чужих карт');
+      }
+      renderFriendsMap();
     });
     const allBtn = $('friendsMapAllBtn');
     if (allBtn) allBtn.addEventListener('click', () => { friendsMapFitAll(true); renderFriendsMap(); });
@@ -2804,8 +2983,17 @@
   async function handleShareHash() {
     const hash = location.hash || '';
     if (hash === '#map' || hash.startsWith('#map=') || hash.startsWith('#map?') || hash.startsWith('#map&')) {
-      const room = readMapHashRoom();
-      if (room !== null) mapInviteRoom = sanitizeMapRoom(room);
+      const raw = readMapHashCircle();
+      const circle = sanitizeMapCircle(raw);
+      mapInviteCircle = circle;
+      if (raw !== null) clearHashQuietly();
+      if (circle) {
+        const joined = joinMapCircle(circle);
+        if (joined) {
+          showToast('Вы присоединились к карте друзей');
+          logEvent('map', 'Присоединился к карте друзей по ссылке');
+        }
+      }
       switchTab('map');
       return;
     }
@@ -4830,12 +5018,19 @@
   window.__paryLoadNews = loadNewsStore;
   window.__parySwitchTab = switchTab;
   window.__paryCurrentTab = () => currentTab;
-  window.__paryApplyPeer = applyPeerFromNet;
+  window.__paryApplyMapPeer = applyMapPeerFromNet;
   window.__paryRenderFriendsMap = renderFriendsMap;
   window.__paryFriendsMapDevices = friendsMapDevices;
   window.__paryFriendsMapStats = friendsMapStats;
   window.__paryMapShareLink = mapShareLink;
-  window.__paryMapInviteRoom = () => mapInviteRoom;
+  window.__paryMapInviteCircle = () => mapInviteCircle;
+  window.__paryPersonalMapCircle = personalMapCircle;
+  window.__paryActiveMapCircles = activeMapCircles;
+  window.__paryJoinMapCircle = joinMapCircle;
+  window.__paryLeaveMapCircles = leaveJoinedMapCircles;
+  window.__paryBuildMapSnapshot = buildMapSnapshot;
+  window.__paryMapPeersCount = () => mapPeers.size;
+  window.__paryMapNetAvailable = mapNetAvailable;
   window.__paryFocusFriend = focusFriendsMapDevice;
   window.__paryFriendsFitAll = friendsMapFitAll;
   window.__paryFriendsCenter = friendsMapCenterAlmalyk;
@@ -5124,6 +5319,7 @@
     setupFriendMap();
     setupNative();
     setupNet();
+    setupMapNet();
     const webBuildInfo = $('webBuildInfo');
     if (webBuildInfo) webBuildInfo.textContent = 'Версия интерфейса: ' + WEB_BUILD;
     updatePermissionUI();
