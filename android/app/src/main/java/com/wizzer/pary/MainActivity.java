@@ -2,6 +2,7 @@ package com.wizzer.pary;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.content.ComponentName;
@@ -12,6 +13,7 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
@@ -207,6 +209,23 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    private static String jsonString(String value) {
+        if (value == null) return "\"\"";
+        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", " ").replace("\r", " ").replace("\t", " ") + "\"";
+    }
+
+    private boolean isSamsung() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        return "samsung".equalsIgnoreCase(maker);
+    }
+
+    private boolean isXiaomi() {
+        String maker = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        return "xiaomi".equalsIgnoreCase(maker) || "redmi".equalsIgnoreCase(maker)
+                || "poco".equalsIgnoreCase(maker);
+    }
+
     private boolean hasNotificationPermission() {
         return Build.VERSION.SDK_INT < 33
                 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
@@ -245,8 +264,12 @@ public class MainActivity extends Activity {
             boolean rationale = shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)
                     || shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION);
             if (asked && !rationale) {
-                // Пользователь уже запретил геолокацию — системный диалог больше не появится,
-                // отправляем в настройки приложения, где можно выбрать «При использовании» / «Всегда».
+                // Пользователь уже запретил геолокацию — системный диалог больше не появится.
+                // На Samsung мастер ведёт прямо в настройки приложения, на остальных — через подсказку.
+                if (isSamsung()) {
+                    openAppSettings();
+                    return;
+                }
                 new AlertDialog.Builder(this)
                         .setTitle("Разрешите геолокацию")
                         .setMessage("Чтобы приложение сообщало о прибытии в университет, откройте Разрешения → Местоположение и выберите «При использовании» или «Разрешить всегда».")
@@ -335,7 +358,61 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * Шаг «Всегда» мастера Samsung: на Android 10 системный диалог ещё умеет
+     * выдать фоновую геолокацию, на Android 11+ её выдают только в настройках
+     * приложения («Разрешения → Местоположение → Разрешить всегда»).
+     */
+    private void openBackgroundLocationSettings() {
+        if (Build.VERSION.SDK_INT == 29 && hasLocationPermission() && !hasBackgroundLocationPermission()) {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BACKGROUND_LOCATION);
+            return;
+        }
+        openAppSettings();
+    }
+
+    private Intent samsungNeverSleepingIntent() {
+        // Официальный deep link Samsung: список «Не спящие приложения» (activity_type = 2).
+        Intent intent = new Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY");
+        intent.setPackage("com.samsung.android.lool");
+        intent.putExtra("activity_type", 2);
+        return intent;
+    }
+
+    private boolean canOpenSamsungNeverSleeping() {
+        if (!isSamsung()) return false;
+        try {
+            return samsungNeverSleepingIntent().resolveActivity(getPackageManager()) != null;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void openSamsungNeverSleeping() {
+        if (isSamsung()) {
+            try {
+                Intent intent = samsungNeverSleepingIntent();
+                if (intent.resolveActivity(getPackageManager()) != null) {
+                    startActivity(intent);
+                    return;
+                }
+            } catch (Exception ignored) {}
+            Toast.makeText(this,
+                    "Откройте: Батарея → Не спящие приложения → добавить «Пары»",
+                    Toast.LENGTH_LONG).show();
+        }
+        openAppSettings();
+    }
+
     private void openAutostartSettings() {
+        if (isSamsung()) {
+            openSamsungNeverSleeping();
+            return;
+        }
+        if (!isXiaomi()) {
+            openAppSettings();
+            return;
+        }
         try {
             Intent intent = new Intent();
             intent.setComponent(new ComponentName(
@@ -348,6 +425,15 @@ public class MainActivity extends Activity {
     }
 
     private void openBatterySettings() {
+        // Прямой системный запрос «Разрешить работу в фоне?» для нашего приложения.
+        if (Build.VERSION.SDK_INT >= 23) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+                return;
+            } catch (Exception ignored) {}
+        }
         try {
             startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
         } catch (Exception e) {
@@ -540,10 +626,33 @@ public class MainActivity extends Activity {
             } else {
                 locationOn = false;
             }
+            boolean samsung = isSamsung();
+            boolean batteryUnrestricted = true;
+            if (Build.VERSION.SDK_INT >= 23) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                batteryUnrestricted = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+            }
+            boolean backgroundRestricted = false;
+            if (Build.VERSION.SDK_INT >= 28) {
+                ActivityManager activityManager = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+                backgroundRestricted = activityManager != null && activityManager.isBackgroundRestricted();
+            }
+            String backgroundPermissionLabel = "";
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    CharSequence label = getPackageManager().getBackgroundPermissionOptionLabel();
+                    if (label != null) backgroundPermissionLabel = label.toString();
+                } catch (Exception ignored) {}
+            }
             return "{\"notifications\":" + notifications + ",\"exact\":" + exact
                     + ",\"location\":" + hasLocationPermission()
                     + ",\"locationBackground\":" + hasBackgroundLocationPermission()
-                    + ",\"locationOn\":" + locationOn + "}";
+                    + ",\"locationOn\":" + locationOn
+                    + ",\"samsung\":" + samsung
+                    + ",\"batteryUnrestricted\":" + batteryUnrestricted
+                    + ",\"backgroundRestricted\":" + backgroundRestricted
+                    + ",\"neverSleepingSupported\":" + canOpenSamsungNeverSleeping()
+                    + ",\"backgroundPermissionLabel\":" + jsonString(backgroundPermissionLabel) + "}";
         }
 
         @JavascriptInterface
@@ -588,6 +697,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void openBatterySettings() {
             runOnUiThread(MainActivity.this::openBatterySettings);
+        }
+
+        @JavascriptInterface
+        public void openBackgroundLocationSettings() {
+            runOnUiThread(MainActivity.this::openBackgroundLocationSettings);
+        }
+
+        @JavascriptInterface
+        public void openSamsungNeverSleeping() {
+            runOnUiThread(MainActivity.this::openSamsungNeverSleeping);
         }
 
         @JavascriptInterface

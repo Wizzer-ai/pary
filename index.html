@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css?v=35">
+  <link rel="stylesheet" href="styles.css?v=36">
 </head>
 <body>
   <div class="app" id="app">
@@ -532,11 +532,76 @@
       <p id="geoAskText">Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом. Доступ к геолокации обязателен.</p>
       <p class="geo-gate-status" id="geoAskError" hidden></p>
       <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании», затем «Разрешить всегда». В браузере нажмите «Разрешить» в запросе.</p>
+      <!-- Мастер Samsung: шаги с автопроверкой после возврата из системных экранов. -->
+      <div class="geo-steps" id="geoAskSteps" hidden>
+        <div class="geo-step" id="geoStepUse">
+          <span class="geo-step-mark" id="geoStepUseMark">1</span>
+          <div class="geo-step-info">
+            <div class="geo-step-title">«При использовании»</div>
+            <div class="geo-step-hint" id="geoStepUseHint">Доступ к местоположению</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepUseBtn">Разрешить</button>
+        </div>
+        <div class="geo-step" id="geoStepAlways">
+          <span class="geo-step-mark" id="geoStepAlwaysMark">2</span>
+          <div class="geo-step-info">
+            <div class="geo-step-title">«Всегда»</div>
+            <div class="geo-step-hint" id="geoStepAlwaysHint">Разрешения → Местоположение → «Разрешить всегда»</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepAlwaysBtn">Открыть</button>
+        </div>
+        <div class="geo-step" id="geoStepGps">
+          <span class="geo-step-mark" id="geoStepGpsMark">3</span>
+          <div class="geo-step-info">
+            <div class="geo-step-title">Геолокация включена</div>
+            <div class="geo-step-hint" id="geoStepGpsHint">Включите геолокацию в настройках телефона</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepGpsBtn">Включить</button>
+        </div>
+      </div>
     </div>
     <div class="sheet-actions geo-gate-actions">
       <button type="button" class="btn btn-primary btn-block" id="geoAskAllowBtn">📍 Разрешить геолокацию</button>
       <button type="button" class="btn btn-outline btn-block" id="geoAskRetryBtn" hidden>🔄 Проверить снова</button>
       <button type="button" class="btn btn-ghost btn-block" id="geoAskSettingsBtn" hidden>⚙️ Настройки геолокации</button>
+    </div>
+  </dialog>
+
+  <!-- ================= ДИАЛОГ: МАСТЕР SAMSUNG (ФОНОВАЯ РАБОТА) ================= -->
+  <dialog id="samsungSetupDialog" class="sheet geo-gate-sheet" aria-labelledby="samsungSetupTitle">
+    <div class="geo-gate-head">
+      <div class="register-logo">🔋</div>
+      <h2 id="samsungSetupTitle">Фоновая работа на Samsung</h2>
+    </div>
+    <div class="sheet-body">
+      <p id="samsungSetupText">Чтобы напоминания и геолокация работали при закрытом приложении, выполните шаги.</p>
+      <div class="geo-steps" id="samsungSetupSteps">
+        <div class="geo-step" id="samsungBatteryStep">
+          <span class="geo-step-mark" id="samsungBatteryMark">1</span>
+          <div class="geo-step-info">
+            <div class="geo-step-title">Батарея без ограничений</div>
+            <div class="geo-step-hint" id="samsungBatteryHint">Системный запрос «Разрешить работу в фоне»</div>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="samsungBatteryBtn">Открыть</button>
+        </div>
+        <div class="geo-step geo-step-stack" id="samsungNeverSleepStep">
+          <span class="geo-step-mark" id="samsungNeverSleepMark">2</span>
+          <div class="geo-step-info">
+            <div class="geo-step-title">Не спящие приложения</div>
+            <div class="geo-step-hint" id="samsungNeverSleepHint">Батарея → Не спящие приложения → добавить «Пары»</div>
+            <label class="check-row geo-step-check">
+              <input type="checkbox" id="samsungNeverSleepCheck">
+              <span>Добавил(а) «Пары» в список</span>
+            </label>
+          </div>
+          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="samsungNeverSleepBtn">Открыть</button>
+        </div>
+      </div>
+      <p class="muted small" id="samsungSetupNote">В «Приложения → Пары → Батарея» выключите «Удалять разрешения…» и «Приостанавливать…», если они включены.</p>
+    </div>
+    <div class="sheet-actions geo-gate-actions">
+      <button type="button" class="btn btn-primary btn-block" id="samsungSetupDoneBtn">Готово</button>
+      <button type="button" class="btn btn-ghost btn-block" id="samsungSetupLaterBtn">Позже</button>
     </div>
   </dialog>
 
@@ -734,7 +799,7 @@
       <div class="settings-panel" id="settingsPanelApp" role="tabpanel" aria-labelledby="settingsTabApp" data-settings-panel="app" hidden>
         <section class="settings-section" id="nativeNotifySection" hidden>
           <h3>Приложение и уведомления</h3>
-          <p class="muted small">На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.</p>
+          <p class="muted small" id="nativeHintText">На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.</p>
           <p class="muted small" id="nativeNotifyStatus"></p>
           <div class="native-update-box" id="nativeUpdateBox" hidden>
             <p class="muted small" id="nativeUpdateText"></p>
@@ -750,6 +815,11 @@
           <button type="button" class="btn btn-ghost btn-block" id="nativeAppSettingsBtn">⚙️ Разрешения приложения</button>
           <button type="button" class="btn btn-ghost btn-block" id="nativeAutostartBtn">🚀 Автозапуск (Xiaomi)</button>
           <button type="button" class="btn btn-ghost btn-block" id="nativeBatteryBtn">🔋 Батарея без ограничений</button>
+          <div class="samsung-bg-box" id="samsungBgBox" hidden>
+            <p class="settings-subhead">Samsung</p>
+            <p class="muted small" id="samsungBgStatus"></p>
+            <button type="button" class="btn btn-primary btn-block" id="samsungWizardBtn">🧙 Мастер Samsung</button>
+          </div>
         </section>
 
         <section class="settings-section" id="apkDownloadSection">
@@ -780,12 +850,12 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=35" defer></script>
-  <script src="preset.js?v=35" defer></script>
-  <script src="ai-config.js?v=35" defer></script>
-  <script src="admin-config.js?v=35" defer></script>
-  <script src="net.js?v=35" defer></script>
-  <script src="vendor/leaflet/leaflet.js?v=35" defer></script>
-  <script src="app.js?v=35" defer></script>
+  <script src="vendor/qrcode.js?v=36" defer></script>
+  <script src="preset.js?v=36" defer></script>
+  <script src="ai-config.js?v=36" defer></script>
+  <script src="admin-config.js?v=36" defer></script>
+  <script src="net.js?v=36" defer></script>
+  <script src="vendor/leaflet/leaflet.js?v=36" defer></script>
+  <script src="app.js?v=36" defer></script>
 </body>
 </html>

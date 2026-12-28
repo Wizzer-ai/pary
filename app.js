@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-28.35';
+  const WEB_BUILD = '2026-12-28.36';
   // Короткие публичные адреса (редирект на сайт): без длинных ссылок в шаринге и интерфейсе.
   const SHORT_SITE_URL = 'https://is.gd/pary25';
   const SHORT_APK_URL = 'https://is.gd/pary25apk';
@@ -833,6 +833,53 @@
     if (askRetry) askRetry.addEventListener('click', retryGeoGate);
     const askSettings = $('geoAskSettingsBtn');
     if (askSettings) askSettings.addEventListener('click', openGeoSystemSettings);
+    // Мастер Samsung: кнопки ведут прямо в нужные системные экраны.
+    const geoStepUseBtn = $('geoStepUseBtn');
+    if (geoStepUseBtn) geoStepUseBtn.addEventListener('click', () => {
+      if (!window.ParyNative) return;
+      try {
+        if (typeof window.ParyNative.requestLocationPermission === 'function') window.ParyNative.requestLocationPermission();
+        else if (typeof window.ParyNative.openAppSettings === 'function') window.ParyNative.openAppSettings();
+      } catch (e) {}
+    });
+    const geoStepAlwaysBtn = $('geoStepAlwaysBtn');
+    if (geoStepAlwaysBtn) geoStepAlwaysBtn.addEventListener('click', () => {
+      if (!window.ParyNative) return;
+      try {
+        if (typeof window.ParyNative.openBackgroundLocationSettings === 'function') window.ParyNative.openBackgroundLocationSettings();
+        else if (typeof window.ParyNative.requestLocationPermission === 'function') window.ParyNative.requestLocationPermission();
+        else if (typeof window.ParyNative.openAppSettings === 'function') window.ParyNative.openAppSettings();
+      } catch (e) {}
+    });
+    const geoStepGpsBtn = $('geoStepGpsBtn');
+    if (geoStepGpsBtn) geoStepGpsBtn.addEventListener('click', openGeoSystemSettings);
+    const samsungBatteryBtn = $('samsungBatteryBtn');
+    if (samsungBatteryBtn) samsungBatteryBtn.addEventListener('click', () => {
+      if (!window.ParyNative) return;
+      try {
+        if (typeof window.ParyNative.openBatterySettings === 'function') window.ParyNative.openBatterySettings();
+        else if (typeof window.ParyNative.openAppSettings === 'function') window.ParyNative.openAppSettings();
+      } catch (e) {}
+    });
+    const samsungNeverSleepBtn = $('samsungNeverSleepBtn');
+    if (samsungNeverSleepBtn) samsungNeverSleepBtn.addEventListener('click', () => {
+      if (!window.ParyNative) return;
+      try {
+        if (typeof window.ParyNative.openSamsungNeverSleeping === 'function') window.ParyNative.openSamsungNeverSleeping();
+        else if (typeof window.ParyNative.openAppSettings === 'function') window.ParyNative.openAppSettings();
+      } catch (e) {}
+    });
+    const samsungNeverSleepCheck = $('samsungNeverSleepCheck');
+    if (samsungNeverSleepCheck) samsungNeverSleepCheck.addEventListener('change', () => setSamsungNeverSleepAck(!!samsungNeverSleepCheck.checked));
+    const samsungSetupLaterBtn = $('samsungSetupLaterBtn');
+    if (samsungSetupLaterBtn) samsungSetupLaterBtn.addEventListener('click', () => closeSamsungSetup('later'));
+    const samsungSetupDoneBtn = $('samsungSetupDoneBtn');
+    if (samsungSetupDoneBtn) samsungSetupDoneBtn.addEventListener('click', () => closeSamsungSetup(samsungSetupComplete(geoNativeStatus()) ? 'done' : 'later'));
+    const samsungWizardBtn = $('samsungWizardBtn');
+    if (samsungWizardBtn) samsungWizardBtn.addEventListener('click', () => {
+      if ($('settingsDialog') && $('settingsDialog').open) closeDialog($('settingsDialog'));
+      openSamsungSetup();
+    });
     const check = $('geoCheckBtn');
     if (check) check.addEventListener('click', () => {
       // В APK без разрешения сначала показываем системный запрос, а не сразу ошибку.
@@ -855,6 +902,8 @@
   // в браузере — разрешение и успешно определённая точка.
   // Окно нельзя закрыть: нет кнопки «Позже», Esc/фон игнорируются,
   // а при попытке закрыть оно возвращается.
+  const SAMSUNG_SETUP_KEY = 'pary.samsung.setup.v1';
+  const SAMSUNG_NEVER_SLEEP_KEY = 'pary.samsung.neverSleeping.v1';
   let geoAskTimer = null;
   let geoGateTimer = null;
   function geoNativeStatus() {
@@ -889,6 +938,127 @@
     return { required: true, kind: 'web-permission' };
   }
   function geoAskNeeded() { return geoGateStatus().required; }
+  // ---------------- Мастер Samsung ----------------
+  // Samsung сильнее остальных убивает фоновые приложения, поэтому для него
+  // шаги показываются карточками с кнопками в нужные системные экраны и
+  // автопроверкой статуса после возвращения в приложение. Обязательные
+  // условия входа не меняются: «При использовании» + «Всегда» + GPS.
+  function isSamsungStatus(st) {
+    return !!(st && (st.samsung === true || String(st.manufacturer || '').trim().toLowerCase() === 'samsung'));
+  }
+  function samsungAlwaysLabel(st) {
+    const label = st && st.backgroundPermissionLabel ? String(st.backgroundPermissionLabel).trim() : '';
+    return label || 'Разрешить всегда';
+  }
+  function samsungNeverSleepAck() {
+    try { return localStorage.getItem(SAMSUNG_NEVER_SLEEP_KEY) === '1'; } catch (e) { return false; }
+  }
+  function setSamsungNeverSleepAck(on) {
+    try {
+      if (on) localStorage.setItem(SAMSUNG_NEVER_SLEEP_KEY, '1');
+      else localStorage.removeItem(SAMSUNG_NEVER_SLEEP_KEY);
+    } catch (e) {}
+    updateSamsungSetupUI();
+    updateNativeStatus();
+  }
+  function samsungSetupSeen() {
+    try { return !!localStorage.getItem(SAMSUNG_SETUP_KEY); } catch (e) { return false; }
+  }
+  function markSamsungSetupSeen(value) {
+    try { localStorage.setItem(SAMSUNG_SETUP_KEY, value || 'later'); } catch (e) {}
+  }
+  function samsungBatteryOk(st) {
+    return !st || (st.batteryUnrestricted !== false && st.backgroundRestricted !== true);
+  }
+  function samsungSetupComplete(st) {
+    return samsungBatteryOk(st) && samsungNeverSleepAck();
+  }
+  function setSamsungStepState(rowId, markId, btnId, done, num, keepBtn) {
+    const row = $(rowId);
+    const mark = $(markId);
+    const btn = btnId ? $(btnId) : null;
+    if (mark) mark.textContent = done ? '✓' : String(num);
+    if (row && row.classList) row.classList.toggle('done', !!done);
+    if (btn && !keepBtn) btn.hidden = !!done;
+  }
+  function updateSamsungGeoSteps(st) {
+    if (!st) return;
+    const useDone = st.location === true;
+    const alwaysDone = st.locationBackground === true;
+    const gpsDone = st.locationOn !== false;
+    setSamsungStepState('geoStepUse', 'geoStepUseMark', 'geoStepUseBtn', useDone, 1);
+    setSamsungStepState('geoStepAlways', 'geoStepAlwaysMark', 'geoStepAlwaysBtn', alwaysDone, 2);
+    setSamsungStepState('geoStepGps', 'geoStepGpsMark', 'geoStepGpsBtn', gpsDone, 3);
+    const useHint = $('geoStepUseHint');
+    if (useHint) useHint.textContent = useDone ? 'Разрешена' : 'Доступ к местоположению';
+    const alwaysHint = $('geoStepAlwaysHint');
+    if (alwaysHint) alwaysHint.textContent = alwaysDone
+      ? 'Разрешена'
+      : 'Разрешения → Местоположение → «' + samsungAlwaysLabel(st) + '»';
+    const gpsHint = $('geoStepGpsHint');
+    if (gpsHint) gpsHint.textContent = gpsDone ? 'Включена' : 'Включите геолокацию в настройках телефона';
+  }
+  function updateSamsungSetupUI() {
+    const dlg = $('samsungSetupDialog');
+    if (!dlg) return;
+    const st = geoNativeStatus() || {};
+    const batteryDone = samsungBatteryOk(st);
+    setSamsungStepState('samsungBatteryStep', 'samsungBatteryMark', 'samsungBatteryBtn', batteryDone, 1, true);
+    const bHint = $('samsungBatteryHint');
+    if (bHint) {
+      if (st.backgroundRestricted === true) bHint.textContent = 'В системе включено ограничение фона — снимите его в «Приложении → Батарея»';
+      else bHint.textContent = batteryDone ? 'Без ограничений' : 'Системный запрос «Разрешить работу в фоне»';
+    }
+    const ack = samsungNeverSleepAck();
+    setSamsungStepState('samsungNeverSleepStep', 'samsungNeverSleepMark', 'samsungNeverSleepBtn', ack, 2, true);
+    const check = $('samsungNeverSleepCheck');
+    if (check) check.checked = ack;
+    const nsHint = $('samsungNeverSleepHint');
+    if (nsHint) {
+      nsHint.textContent = st.neverSleepingSupported === false
+        ? 'Откройте: Батарея → Не спящие приложения → добавить «Пары»'
+        : 'Батарея → Не спящие приложения → добавить «Пары»';
+    }
+  }
+  function openSamsungSetup() {
+    const dlg = $('samsungSetupDialog');
+    if (!dlg) return;
+    updateSamsungSetupUI();
+    if (!dlg.open) openDialog(dlg);
+  }
+  function closeSamsungSetup(mark) {
+    const dlg = $('samsungSetupDialog');
+    if (mark) markSamsungSetupSeen(mark);
+    else if (!samsungSetupSeen()) markSamsungSetupSeen('later');
+    if (dlg && dlg.open) closeDialog(dlg);
+    updateNativeStatus();
+  }
+  function maybeShowSamsungSetup(delay) {
+    const dlg = $('samsungSetupDialog');
+    if (!dlg) return;
+    const st = geoNativeStatus();
+    if (!isSamsungStatus(st)) return;
+    if (needsRegistration() || geoAskNeeded() || samsungSetupSeen()) return;
+    if (samsungSetupComplete(st)) {
+      markSamsungSetupSeen('done');
+      return;
+    }
+    const run = () => {
+      const cur = $('samsungSetupDialog');
+      if (!cur) return;
+      const curSt = geoNativeStatus();
+      if (!isSamsungStatus(curSt) || needsRegistration() || geoAskNeeded() || samsungSetupSeen()) return;
+      if (samsungSetupComplete(curSt)) {
+        markSamsungSetupSeen('done');
+        updateNativeStatus();
+        return;
+      }
+      updateSamsungSetupUI();
+      if (!cur.open) openDialog(cur);
+    };
+    if (delay && delay > 0) setTimeout(run, delay);
+    else run();
+  }
   function setGeoGateStatus(text, bad) {
     const el = $('geoAskError');
     if (!el) return;
@@ -900,13 +1070,18 @@
   function updateGeoGateUI(status) {
     const kind = status && status.kind ? status.kind : 'web-permission';
     const native = kind.indexOf('native-') === 0;
+    const nativeStatus = native ? geoNativeStatus() : null;
+    const samsung = native && isSamsungStatus(nativeStatus);
     const textEl = $('geoAskText');
     const hintEl = $('geoAskHint');
     const allowBtn = $('geoAskAllowBtn');
     const retryBtn = $('geoAskRetryBtn');
     const settingsBtn = $('geoAskSettingsBtn');
+    const stepsEl = $('geoAskSteps');
     if (textEl) {
-      if (kind === 'native-background') {
+      if (samsung) {
+        textEl.textContent = 'Без геолокации приложение не работает. Выполните шаги ниже — окно закроется само.';
+      } else if (kind === 'native-background') {
         textEl.textContent = 'Остался один шаг: разрешите геолокацию «Всегда» — иначе приложение не откроется.';
       } else if (kind === 'native-gps-off') {
         textEl.textContent = 'Геолокация выключена в системе. Включите её — без геолокации приложение не работает.';
@@ -919,7 +1094,10 @@
       }
     }
     if (hintEl) {
-      if (kind === 'native-location') {
+      hintEl.hidden = !!samsung;
+      if (samsung) {
+        hintEl.textContent = '';
+      } else if (kind === 'native-location') {
         hintEl.textContent = 'Выберите «При использовании», затем «Разрешить всегда» — уведомление о прибытии будет работать, даже когда приложение закрыто.';
       } else if (kind === 'native-background') {
         hintEl.textContent = 'В настройках разрешений выберите «Разрешить всегда».';
@@ -929,7 +1107,10 @@
         hintEl.textContent = 'В браузере нажмите «Разрешить» в запросе. Если запрос не появляется, включите геолокацию в настройках сайта. Для фоновых уведомлений установите APK.';
       }
     }
+    if (stepsEl) stepsEl.hidden = !samsung;
+    if (samsung) updateSamsungGeoSteps(nativeStatus);
     if (allowBtn) {
+      allowBtn.hidden = !!samsung;
       allowBtn.textContent = ({
         'native-location': '📍 Разрешить геолокацию',
         'native-background': '📍 Разрешить «Всегда»',
@@ -943,10 +1124,10 @@
     }
     if (retryBtn) {
       retryBtn.hidden = !native;
-      retryBtn.textContent = '🔄 Проверить снова';
+      retryBtn.textContent = samsung ? '🔄 Проверить' : '🔄 Проверить снова';
     }
     if (settingsBtn) {
-      settingsBtn.hidden = !native;
+      settingsBtn.hidden = !native || samsung;
       settingsBtn.textContent = (window.ParyNative && typeof window.ParyNative.openLocationSettings === 'function')
         ? '⚙️ Настройки геолокации'
         : '⚙️ Настройки приложения';
@@ -1000,6 +1181,8 @@
       }
       if (!status.required) {
         if (dlg.open) closeDialog(dlg);
+        // Геолокация настроена — на Samsung предлагаем добить фон (батарея и «Не спящие приложения»).
+        maybeShowSamsungSetup(0);
         return;
       }
       updateGeoGateUI(status);
@@ -1007,6 +1190,7 @@
         // Обязательное окно перекрывает всё остальное: закрываем открытые разделы настроек/ИИ.
         if ($('settingsDialog') && $('settingsDialog').open) closeDialog($('settingsDialog'));
         if ($('aiDialog') && $('aiDialog').open) closeDialog($('aiDialog'));
+        if ($('samsungSetupDialog') && $('samsungSetupDialog').open) closeDialog($('samsungSetupDialog'));
         openDialog(dlg);
       }
       if (status.kind === 'web-checking' && !geoBusy) {
@@ -4641,6 +4825,7 @@
     if (!el) return;
     try {
       const st = JSON.parse(window.ParyNative.getStatus());
+      const samsung = isSamsungStatus(st);
       const parts = [
         st.notifications ? 'Уведомления: разрешены ✅' : 'Уведомления: не разрешены ❌',
         st.exact ? 'Точные будильники: разрешены ✅' : 'Точные будильники: не разрешены ❌'
@@ -4653,9 +4838,40 @@
             : 'Фоновая геолокация: разрешена ✅');
         }
       }
+      if (st.locationOn === false) parts.push('Геолокация в системе: выключена ⚠️');
+      if (samsung) {
+        parts.push(samsungBatteryOk(st) ? 'Батарея: без ограничений ✅' : 'Батарея: ограничена ⚠️');
+        if (st.backgroundRestricted === true) parts.push('Фон ограничен ⚠️');
+        parts.push(samsungNeverSleepAck()
+          ? 'Не спящие приложения: добавлено ✅'
+          : 'Не спящие приложения: не добавлено ⚠️');
+      }
       el.textContent = parts.join(' · ');
-      const geoOk = st.location === undefined ? true : (st.location === true && st.locationBackground !== false);
-      el.className = 'muted small' + (st.notifications && st.exact && geoOk ? '' : ' native-warn');
+      const geoOk = st.location === undefined ? true
+        : (st.location === true && st.locationBackground !== false && st.locationOn !== false);
+      const samsungOk = !samsung || (samsungBatteryOk(st) && samsungNeverSleepAck());
+      el.className = 'muted small' + (st.notifications && st.exact && geoOk && samsungOk ? '' : ' native-warn');
+
+      const hint = $('nativeHintText');
+      if (hint) {
+        hint.textContent = samsung
+          ? 'Samsung: выполните шаги мастера — батарея без ограничений и «Не спящие приложения».'
+          : 'На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.';
+      }
+      const autoBtn = $('nativeAutostartBtn');
+      if (autoBtn) autoBtn.hidden = samsung;
+      const samsungBox = $('samsungBgBox');
+      if (samsungBox) samsungBox.hidden = !samsung;
+      if (samsung) {
+        const bgStatus = $('samsungBgStatus');
+        if (bgStatus) {
+          bgStatus.textContent = samsungSetupComplete(st)
+            ? 'Фон настроен: батарея без ограничений и «Не спящие приложения» ✅'
+            : 'Фон не настроен: выполните шаги мастера, чтобы напоминания не останавливались.';
+        }
+        const wizBtn = $('samsungWizardBtn');
+        if (wizBtn) wizBtn.textContent = samsungSetupComplete(st) ? '🧙 Мастер Samsung · готово' : '🧙 Мастер Samsung';
+      }
     } catch (e) {}
   }
 
@@ -4995,6 +5211,7 @@
   };
   window.__paryOnNativeResume = () => {
     updateNativeStatus();
+    updateSamsungSetupUI();
     refreshGeoPermission();
     geoLastRefresh = 0;
     maybeRefreshGeo();
@@ -5276,6 +5493,14 @@
       }
     });
   }
+  const samsungSetupDlg = $('samsungSetupDialog');
+  if (samsungSetupDlg) {
+    samsungSetupDlg.addEventListener('close', () => {
+      // Закрытие крестиком/Esc/фоном считаем как «Позже», чтобы мастер не открывался сам повторно.
+      if (!samsungSetupSeen()) markSamsungSetupSeen('later');
+      updateNativeStatus();
+    });
+  }
   function needsRegistration() {
     return !profileComplete();
   }
@@ -5355,6 +5580,7 @@
         checkReminders();
         updatePermissionUI();
         updateNativeStatus();
+        updateSamsungSetupUI();
         syncNativeReminders(false);
         scheduleNetPublish();
         loadAppUpdateInfo(false);
