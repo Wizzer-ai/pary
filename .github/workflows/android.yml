@@ -81,7 +81,7 @@ jobs:
           info = {
               'versionCode': n,
               'versionName': '1.0.' + str(n),
-              'url': 'https://wizzer-ai.github.io/pary/apk/pary.apk',
+              'url': 'https://is.gd/pary25apk',
               'publishedAt': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
           }
           mirror_file = pathlib.Path('.apk-mirror-sha')

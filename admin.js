@@ -74,10 +74,9 @@
   let geo = { enabled: true, lat: null, lon: null, radius: 300, updatedAt: 0 };
   const ADMIN_NEWS_KEY = 'pary.admin.news.v1';
   const ADMIN_UPDATE_KEY = 'pary.admin.update.v1';
-  // APK раздаётся самим сайтом (без GitHub и без аккаунта); релиз GitHub —
-  // резервная ссылка для старых установленных версий APK.
-  const DEFAULT_APK_URL = 'https://wizzer-ai.github.io/pary/apk/pary.apk';
-  const APK_URL_RE = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/;
+  // APK раздаётся по короткой ссылке (редирект на файл сайта); без аккаунта и лишних страниц.
+  const DEFAULT_APK_URL = 'https://is.gd/pary25apk';
+  const APK_URL_RE = /^https:\/\/is\.gd\/pary25apk$/;
   // Карта Алмалыка (Ташкентская область): центр города и допустимый возраст точки.
   const ALMALYK_CENTER = { lat: 40.8447, lon: 69.5983, zoom: 13 };
   const MAP_STALE_MS = 30 * 60 * 1000;

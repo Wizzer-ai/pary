@@ -137,8 +137,8 @@ jobs:
           repo = os.environ.get('GITHUB_REPOSITORY', 'Wizzer-ai/pary')
           owner, name = repo.split('/', 1)
           token = os.environ.get('GH_TOKEN', '').strip()
-          # APK раздаётся самим сайтом: аккаунт GitHub для скачивания и обновления не нужен.
-          apk_url = f'https://{owner.lower()}.github.io/{name}/apk/pary.apk'
+          # APK раздаётся по короткой ссылке (редирект на файл сайта): аккаунт и лишние страницы не нужны.
+          apk_url = 'https://is.gd/pary25apk'
 
           def from_run(number, published=''):
               try:

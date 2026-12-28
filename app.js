@@ -12,7 +12,10 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-27.33';
+  const WEB_BUILD = '2026-12-27.34';
+  // Короткие публичные адреса (редирект на сайт): без длинных ссылок в шаринге и интерфейсе.
+  const SHORT_SITE_URL = 'https://is.gd/pary25';
+  const SHORT_APK_URL = 'https://is.gd/pary25apk';
   const STORAGE_KEY = 'pary.state.v1';
   const FIRED_KEY = 'pary.fired.v1';
   const DAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
@@ -328,13 +331,37 @@
     });
     return found;
   }
+  function readMapHashRoom() {
+    let h = '';
+    try { h = String((typeof location !== 'undefined' && location && location.hash) || ''); } catch (e) { return null; }
+    if (h === '#map' || h === '#map?' || h === '#map&') return null;
+    if (h.startsWith('#map=')) {
+      const raw = h.slice(5);
+      try { return decodeURIComponent(raw.replace(/\+/g, ' ')); } catch (e) { return raw; }
+    }
+    if (h.startsWith('#map?') || h.startsWith('#map&')) {
+      let found = null;
+      h.slice(5).split('&').forEach((pair) => {
+        const idx = pair.indexOf('=');
+        if (idx < 0) return;
+        try {
+          const key = decodeURIComponent(pair.slice(0, idx).replace(/\+/g, ' '));
+          if (key === 'map' || key === 'room') found = decodeURIComponent(pair.slice(idx + 1).replace(/\+/g, ' '));
+        } catch (e) {}
+      });
+      return found;
+    }
+    return null;
+  }
+  const mapHashRoom = readMapHashRoom();
   const mapUrlParam = readMapParamFromUrl();
-  let mapInviteRoom = mapUrlParam !== null ? sanitizeMapRoom(mapUrlParam) : '';
+  let mapInviteRoom = mapUrlParam !== null ? sanitizeMapRoom(mapUrlParam)
+    : (mapHashRoom !== null ? sanitizeMapRoom(mapHashRoom) : '');
   function mapOpenFromUrl() {
     if (mapUrlParam !== null) return true;
     try {
       const h = String(location.hash || '');
-      return h === '#map' || h.startsWith('#map?') || h.startsWith('#map&');
+      return h === '#map' || h.startsWith('#map=') || h.startsWith('#map?') || h.startsWith('#map&');
     } catch (e) { return false; }
   }
 
@@ -1659,10 +1686,10 @@
     return true;
   }
   function mapShareLink() {
-    const href = (typeof location !== 'undefined' && location && location.href) ? String(location.href) : 'https://wizzer-ai.github.io/pary/';
-    const base = href.split('#')[0].split('?')[0] || 'https://wizzer-ai.github.io/pary/';
     const room = netRoom();
-    return base + '?map=' + encodeURIComponent(room || '1') + '#map';
+    // Комнату кладём во фрагмент (#map=<room>): короткая ссылка is.gd перенаправляет
+    // на сайт, а фрагмент браузер сохраняет при редиректе (query-параметры теряются).
+    return SHORT_SITE_URL + '#map=' + encodeURIComponent(room || '1');
   }
   async function copyMapShareLink() {
     const link = mapShareLink();
@@ -2667,8 +2694,7 @@
     } else {
       code = 'j' + bytesToB64url(bytes);
     }
-    const base = location.href.split('#')[0].replace(/index\.html$/, '');
-    return base + '#s=' + code;
+    return SHORT_SITE_URL + '#s=' + code;
   }
   async function decodeShareCode(code) {
     if (!code || code.length < 2) throw new Error('empty');
@@ -2777,7 +2803,9 @@
 
   async function handleShareHash() {
     const hash = location.hash || '';
-    if (hash === '#map' || hash.startsWith('#map?') || hash.startsWith('#map&')) {
+    if (hash === '#map' || hash.startsWith('#map=') || hash.startsWith('#map?') || hash.startsWith('#map&')) {
+      const room = readMapHashRoom();
+      if (room !== null) mapInviteRoom = sanitizeMapRoom(room);
       switchTab('map');
       return;
     }
@@ -4446,7 +4474,7 @@
   // ---------------- Обновление приложения (APK) ----------------
   // Сайт и веб-часть в APK обновляются у всех автоматически. Нативная часть (Java)
   // обновляется по кнопке: приложение сверяет apk/version.json со своей версией,
-  // скачивает новый APK из релиза apk-latest и открывает системный установщик.
+  // скачивает новый APK по короткой ссылке и открывает системный установщик.
   let appUpdateInfo = null;
   let appUpdateCheckedAt = 0;
   let appUpdateLoading = false;
@@ -4525,30 +4553,19 @@
     }
   }
 
-  // Зеркало APK на jsDelivr (ветка apk-store, файл pary.apk): внешний домен,
-  // прямая загрузка файла без страницы GitHub и без аккаунта. Нужно только старым
-  // APK до 1.0.6, которые ещё не умеют обновляться внутри приложения.
-  // Даже резервная ссылка (если version.json ещё не загрузился) ведёт на зеркало,
-  // а не на github.com.
-  const FALLBACK_APK_URL = 'https://cdn.jsdelivr.net/gh/Wizzer-ai/pary@apk-store/pary.apk';
-  const MIRROR_APK_URL_RE = /^https:\/\/cdn\.jsdelivr\.net\/gh\/Wizzer-ai\/pary@[0-9a-f]{7,40}\/pary\.apk$/;
-
   function hasNativeUpdater() {
     return !!(window.ParyNative && typeof window.ParyNative.installUpdate === 'function');
   }
 
-  function mirrorApkUrl() {
-    const raw = appUpdateInfo && appUpdateInfo.mirrorUrl ? String(appUpdateInfo.mirrorUrl) : '';
-    return MIRROR_APK_URL_RE.test(raw) ? raw : '';
-  }
-
   function oldApkExternalUrl() {
-    return mirrorApkUrl() || FALLBACK_APK_URL;
+    // Короткая ссылка ведёт на apk/pary.apk сайта; внешний домен нужен старым APK,
+    // которые ещё не умеют обновляться внутри приложения.
+    return SHORT_APK_URL;
   }
 
   // Одноразовое обновление старого APK: в нём нет нативного загрузчика, поэтому
   // скачать APK можно только через браузер. Показываем понятное объяснение и ведём
-  // на прямой файл с зеркала (без страницы GitHub и без аккаунта).
+  // на короткую ссылку с файлом APK (без лишних страниц и аккаунта).
   function openOldUpdateDialog() {
     const dlg = $('oldUpdateDialog');
     if (!dlg) {
@@ -4567,9 +4584,9 @@
   }
 
   function startAppUpdate() {
-    const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : '';
+    const rawUrl = appUpdateInfo && appUpdateInfo.url ? String(appUpdateInfo.url) : SHORT_APK_URL;
     // Нативный установщик (APK 1.0.6+) сам скачивает APK внутри приложения: новые
-    // версии — с сайта, старые 1.0.6–1.0.9 — из релиза GitHub (тоже без аккаунта).
+    // версии — по короткой ссылке с сайта; старые APK — через браузер.
     // После установки 1.0.11 обновление полностью внутри приложения, без браузера.
     if (hasNativeUpdater()) {
       try {
@@ -4599,7 +4616,7 @@
     const versionCode = Math.max(0, Math.round(Number(msg.versionCode) || 0));
     const issuedAt = Math.max(0, Math.round(Number(msg.issuedAt) || 0));
     const urlRaw = String(msg.url == null ? '' : msg.url).trim().slice(0, 300);
-    const url = /^https:\/\/(?:wizzer-ai\.github\.io\/pary\/|github\.com\/Wizzer-ai\/pary\/releases\/)[^\s]+\.apk$/.test(urlRaw) ? urlRaw : '';
+    const url = urlRaw === SHORT_APK_URL ? urlRaw : '';
     const idRaw = String(msg.id == null ? '' : msg.id).trim().slice(0, 48);
     return {
       id: idRaw || ('u' + issuedAt.toString(36) + '_' + versionCode.toString(36)),
@@ -4709,10 +4726,11 @@
       .then((data) => {
         appUpdateLoading = false;
         if (data && typeof data === 'object' && Number(data.versionCode) > 0) {
+          const rawUpdateUrl = String(data.url || '').trim();
           appUpdateInfo = {
             versionCode: Number(data.versionCode) || 0,
             versionName: String(data.versionName || ''),
-            url: String(data.url || ''),
+            url: rawUpdateUrl === SHORT_APK_URL ? rawUpdateUrl : SHORT_APK_URL,
             mirrorUrl: String(data.mirrorUrl || ''),
             publishedAt: String(data.publishedAt || '')
           };
@@ -4837,7 +4855,7 @@
     appUpdateInfo = info && Number(info.versionCode) > 0 ? {
       versionCode: Number(info.versionCode) || 0,
       versionName: String(info.versionName || ''),
-      url: String(info.url || ''),
+      url: SHORT_APK_URL,
       mirrorUrl: String(info.mirrorUrl || ''),
       publishedAt: String(info.publishedAt || '')
     } : null;
