@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css?v=36">
+  <link rel="stylesheet" href="styles.css?v=37">
 </head>
 <body>
   <div class="app" id="app">
@@ -180,6 +180,54 @@
             <input type="checkbox" id="mapShareToggle" checked>
             <span>Показывать моё местоположение на карте</span>
           </label>
+        </div>
+
+        <div class="card map-share geo-card" id="geoCard">
+          <div class="map-share-label">Геолокация</div>
+          <div class="permission-box">
+            <span id="geoStatusText">Геолокация: проверяем…</span>
+          </div>
+          <p class="muted small" id="geoInfoText"></p>
+          <p class="muted small" id="geoAskHint"></p>
+          <!-- Мастер Samsung: шаги с автопроверкой после возврата из системных экранов. -->
+          <div class="geo-steps" id="geoAskSteps" hidden>
+            <div class="geo-step" id="geoStepUse">
+              <span class="geo-step-mark" id="geoStepUseMark">1</span>
+              <div class="geo-step-info">
+                <div class="geo-step-title">«При использовании»</div>
+                <div class="geo-step-hint" id="geoStepUseHint">Доступ к местоположению</div>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepUseBtn">Разрешить</button>
+            </div>
+            <div class="geo-step" id="geoStepAlways">
+              <span class="geo-step-mark" id="geoStepAlwaysMark">2</span>
+              <div class="geo-step-info">
+                <div class="geo-step-title">«Всегда»</div>
+                <div class="geo-step-hint" id="geoStepAlwaysHint">Разрешения → Местоположение → «Разрешить всегда»</div>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepAlwaysBtn">Открыть</button>
+            </div>
+            <div class="geo-step" id="geoStepGps">
+              <span class="geo-step-mark" id="geoStepGpsMark">3</span>
+              <div class="geo-step-info">
+                <div class="geo-step-title">Геолокация включена</div>
+                <div class="geo-step-hint" id="geoStepGpsHint">Включите геолокацию в настройках телефона</div>
+              </div>
+              <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepGpsBtn">Включить</button>
+            </div>
+          </div>
+          <p class="geo-gate-status" id="geoAskError" hidden></p>
+          <div class="geo-card-actions">
+            <button type="button" class="btn btn-primary btn-block" id="geoAllowBtn" hidden>📍 Разрешить геолокацию</button>
+            <button type="button" class="btn btn-outline btn-block" id="geoAskRetryBtn" hidden>🔄 Проверить</button>
+            <button type="button" class="btn btn-ghost btn-block" id="geoAskSettingsBtn" hidden>⚙️ Настройки геолокации</button>
+            <button type="button" class="btn btn-outline btn-block" id="geoCheckBtn">📍 Проверить, где я</button>
+          </div>
+          <div class="samsung-bg-box" id="samsungBgBox" hidden>
+            <p class="settings-subhead">Samsung</p>
+            <p class="muted small" id="samsungBgStatus"></p>
+            <button type="button" class="btn btn-primary btn-block" id="samsungWizardBtn">🧙 Мастер Samsung</button>
+          </div>
         </div>
 
         <div id="friendsMapList" class="friends-map-list"></div>
@@ -520,53 +568,6 @@
     </form>
   </dialog>
 
-  <!-- ================= ДИАЛОГ: ОБЯЗАТЕЛЬНАЯ ГЕОЛОКАЦИЯ ПРИ ВХОДЕ ================= -->
-  <!-- Окно нельзя закрыть (нет крестика и кнопки «Позже», Esc и клик по фону игнорируются):
-       без включённой геолокации приложение не работает. -->
-  <dialog id="geoAskDialog" class="sheet geo-gate-sheet" aria-labelledby="geoAskTitle">
-    <div class="geo-gate-head">
-      <div class="register-logo">📍</div>
-      <h2 id="geoAskTitle">Включите геолокацию</h2>
-    </div>
-    <div class="sheet-body">
-      <p id="geoAskText">Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом. Доступ к геолокации обязателен.</p>
-      <p class="geo-gate-status" id="geoAskError" hidden></p>
-      <p class="muted small" id="geoAskHint">В приложении для Android выберите «При использовании», затем «Разрешить всегда». В браузере нажмите «Разрешить» в запросе.</p>
-      <!-- Мастер Samsung: шаги с автопроверкой после возврата из системных экранов. -->
-      <div class="geo-steps" id="geoAskSteps" hidden>
-        <div class="geo-step" id="geoStepUse">
-          <span class="geo-step-mark" id="geoStepUseMark">1</span>
-          <div class="geo-step-info">
-            <div class="geo-step-title">«При использовании»</div>
-            <div class="geo-step-hint" id="geoStepUseHint">Доступ к местоположению</div>
-          </div>
-          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepUseBtn">Разрешить</button>
-        </div>
-        <div class="geo-step" id="geoStepAlways">
-          <span class="geo-step-mark" id="geoStepAlwaysMark">2</span>
-          <div class="geo-step-info">
-            <div class="geo-step-title">«Всегда»</div>
-            <div class="geo-step-hint" id="geoStepAlwaysHint">Разрешения → Местоположение → «Разрешить всегда»</div>
-          </div>
-          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepAlwaysBtn">Открыть</button>
-        </div>
-        <div class="geo-step" id="geoStepGps">
-          <span class="geo-step-mark" id="geoStepGpsMark">3</span>
-          <div class="geo-step-info">
-            <div class="geo-step-title">Геолокация включена</div>
-            <div class="geo-step-hint" id="geoStepGpsHint">Включите геолокацию в настройках телефона</div>
-          </div>
-          <button type="button" class="btn btn-outline btn-sm geo-step-btn" id="geoStepGpsBtn">Включить</button>
-        </div>
-      </div>
-    </div>
-    <div class="sheet-actions geo-gate-actions">
-      <button type="button" class="btn btn-primary btn-block" id="geoAskAllowBtn">📍 Разрешить геолокацию</button>
-      <button type="button" class="btn btn-outline btn-block" id="geoAskRetryBtn" hidden>🔄 Проверить снова</button>
-      <button type="button" class="btn btn-ghost btn-block" id="geoAskSettingsBtn" hidden>⚙️ Настройки геолокации</button>
-    </div>
-  </dialog>
-
   <!-- ================= ДИАЛОГ: МАСТЕР SAMSUNG (ФОНОВАЯ РАБОТА) ================= -->
   <dialog id="samsungSetupDialog" class="sheet geo-gate-sheet" aria-labelledby="samsungSetupTitle">
     <div class="geo-gate-head">
@@ -636,7 +637,7 @@
     </nav>
 
     <div class="sheet-body">
-      <!-- ===== Напоминания и геолокация ===== -->
+      <!-- ===== Напоминания ===== -->
       <div class="settings-panel" id="settingsPanelReminders" role="tabpanel" aria-labelledby="settingsTabReminders" data-settings-panel="reminders">
         <section class="settings-section">
           <h3>Уведомления</h3>
@@ -722,20 +723,6 @@
           <button type="button" class="btn btn-outline btn-block" id="testNotifyBtn">🔔 Проверить уведомление</button>
         </section>
 
-        <section class="settings-section" id="geoSection">
-          <h3>Напоминания возле университета</h3>
-          <p class="muted small">Напоминания о парах приходят только рядом с университетом; при прибытии к университету приходит отдельное уведомление. Геолокация обязательна: без неё приложение не работает.</p>
-          <div class="permission-box">
-            <span id="geoStatusText">Геолокация: проверяем…</span>
-            <button type="button" class="btn btn-ghost btn-sm" id="geoAllowBtn">Разрешить</button>
-          </div>
-          <p class="muted small" id="geoInfoText"></p>
-          <label class="check-row">
-            <input type="checkbox" id="geoShareToggle" checked>
-            <span>Показывать моё местоположение на карте</span>
-          </label>
-          <button type="button" class="btn btn-outline btn-block" id="geoCheckBtn">📍 Проверить, где я</button>
-        </section>
       </div>
 
       <!-- ===== Профиль и экран ===== -->
@@ -810,16 +797,10 @@
           <p class="settings-subhead">Проверка</p>
           <button type="button" class="btn btn-outline btn-block" id="nativeTestBtn">🔔 Проверить через 1 минуту</button>
           <p class="settings-subhead">Разрешения и фон</p>
-          <button type="button" class="btn btn-outline btn-block" id="nativeLocationBtn">📍 Разрешить геолокацию («Всегда»)</button>
           <button type="button" class="btn btn-ghost btn-block" id="nativeExactAlarmBtn">⏰ Точные будильники</button>
           <button type="button" class="btn btn-ghost btn-block" id="nativeAppSettingsBtn">⚙️ Разрешения приложения</button>
           <button type="button" class="btn btn-ghost btn-block" id="nativeAutostartBtn">🚀 Автозапуск (Xiaomi)</button>
           <button type="button" class="btn btn-ghost btn-block" id="nativeBatteryBtn">🔋 Батарея без ограничений</button>
-          <div class="samsung-bg-box" id="samsungBgBox" hidden>
-            <p class="settings-subhead">Samsung</p>
-            <p class="muted small" id="samsungBgStatus"></p>
-            <button type="button" class="btn btn-primary btn-block" id="samsungWizardBtn">🧙 Мастер Samsung</button>
-          </div>
         </section>
 
         <section class="settings-section" id="apkDownloadSection">
@@ -850,12 +831,12 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=36" defer></script>
-  <script src="preset.js?v=36" defer></script>
-  <script src="ai-config.js?v=36" defer></script>
-  <script src="admin-config.js?v=36" defer></script>
-  <script src="net.js?v=36" defer></script>
-  <script src="vendor/leaflet/leaflet.js?v=36" defer></script>
-  <script src="app.js?v=36" defer></script>
+  <script src="vendor/qrcode.js?v=37" defer></script>
+  <script src="preset.js?v=37" defer></script>
+  <script src="ai-config.js?v=37" defer></script>
+  <script src="admin-config.js?v=37" defer></script>
+  <script src="net.js?v=37" defer></script>
+  <script src="vendor/leaflet/leaflet.js?v=37" defer></script>
+  <script src="app.js?v=37" defer></script>
 </body>
 </html>

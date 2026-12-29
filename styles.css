@@ -752,7 +752,7 @@ dialog.sheet-wide { width: min(96vw, 640px); }
 }
 .register-head h2 { font-size: 21px; letter-spacing: -0.02em; }
 .register-sheet .sheet-actions .btn { width: 100%; }
-/* Обязательное окно геолокации при входе */
+/* Геолокация в разделе «Карта» и мастер Samsung */
 .geo-gate-sheet { width: min(94vw, 440px); }
 .geo-gate-head {
   display: flex;
@@ -1357,6 +1357,11 @@ dialog.sheet-wide { width: min(96vw, 640px); }
   text-overflow: ellipsis;
 }
 .map-share-row .btn { flex: 0 0 auto; }
+.geo-card { gap: 8px; }
+.geo-card-actions { display: flex; flex-direction: column; gap: 8px; }
+.geo-card-actions .btn { width: 100%; }
+.geo-card .permission-box { margin: 0; }
+.geo-card .samsung-bg-box { margin-top: 2px; }
 
 .friends-map-card {
   display: flex;

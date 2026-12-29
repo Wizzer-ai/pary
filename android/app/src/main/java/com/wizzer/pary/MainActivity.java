@@ -41,7 +41,6 @@ public class MainActivity extends Activity {
     private boolean notificationAsked = false;
     private boolean exactAlarmAsked = false;
     private boolean backgroundDialogShown = false;
-    private boolean pendingStartupLocation = false;
     private String pendingUpdateUrl = null;
 
     @Override
@@ -253,9 +252,9 @@ public class MainActivity extends Activity {
     }
 
     /**
-     * Запрос геолокации: сначала «При использовании», затем «Всегда» (фоновая
-     * геолокация). Используется и при входе в приложение (кнопка «Разрешить» в
-     * стартовом диалоге), и из настроек.
+     * Запрос геолокации из раздела «Карта»: сначала «При использовании», затем
+     * «Всегда» (фоновая геолокация). При входе в приложение геолокация больше
+     * не запрашивается — только по кнопке пользователя.
      */
     private void requestLocationFlow(boolean fromUser) {
         if (Build.VERSION.SDK_INT >= 23 && !hasLocationPermission()) {
@@ -293,6 +292,12 @@ public class MainActivity extends Activity {
             if (Build.VERSION.SDK_INT == 29) {
                 // Android 10: системный диалог позволяет сразу выбрать «Разрешить всегда».
                 requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BACKGROUND_LOCATION);
+                return;
+            }
+            if (isSamsung()) {
+                // На Samsung шаг «Всегда» ведёт из раздела «Карта» прямо в настройки
+                // приложения (openBackgroundLocationSettings), без лишнего диалога.
+                updateJsStatus();
                 return;
             }
             showBackgroundLocationDialog();
@@ -456,14 +461,7 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_NOTIFICATIONS) {
             ReminderScheduler.rescheduleSaved(this);
-            boolean continueLocation = pendingStartupLocation;
-            pendingStartupLocation = false;
-            if (continueLocation) {
-                // Стартовый запрос: после уведомлений сразу спрашиваем геолокацию.
-                requestLocationFlow(false);
-            } else {
-                maybeAskExactAlarm();
-            }
+            maybeAskExactAlarm();
             updateJsStatus();
         } else if (requestCode == REQ_LOCATION) {
             if (hasLocationPermission()) {
@@ -662,15 +660,11 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void requestStartupPermissions() {
-            // Стартовый запрос при входе: уведомления (Android 13+), затем
-            // геолокация «При использовании» и фоновая «Всегда».
+            // Оставлено для совместимости с кэшированной веб-частью: только
+            // уведомления и точные будильники. Геолокация при входе не запрашивается.
             runOnUiThread(() -> {
-                if (Build.VERSION.SDK_INT >= 33 && !hasNotificationPermission()) {
-                    pendingStartupLocation = true;
-                    MainActivity.this.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
-                    return;
-                }
-                requestLocationFlow(false);
+                boolean asked = askNotificationPermission();
+                if (!asked) maybeAskExactAlarm();
             });
         }
 

@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-28.36';
+  const WEB_BUILD = '2026-12-29.37';
   // Короткие публичные адреса (редирект на сайт): без длинных ссылок в шаринге и интерфейсе.
   const SHORT_SITE_URL = 'https://is.gd/pary25';
   const SHORT_APK_URL = 'https://is.gd/pary25apk';
@@ -570,7 +570,7 @@
   let geoLastTryAt = 0;
   let geoManualPending = false;
   let geoNativeTimer = null;
-  // Точка получена в этой сессии — для обязательной проверки геолокации в браузере.
+  // Точка получена в этой сессии (карточка «Геолокация» в разделе «Карта»).
   let geoSessionFix = false;
 
   function geoShareEnabled() {
@@ -580,8 +580,6 @@
   function setGeoShare(on) {
     geoShare = !!on;
     try { localStorage.setItem(SHARE_KEY, geoShare ? '1' : '0'); } catch (e) {}
-    const cb = $('geoShareToggle');
-    if (cb) cb.checked = geoShare;
     const mc = $('mapShareToggle');
     if (mc) mc.checked = geoShare;
     updateGeoUI();
@@ -605,12 +603,9 @@
   function geoTrackingAllowed() {
     const n = geoNativeGranted();
     if (n !== null) return n;
-    if (geoPermState === 'granted') return true;
-    // Без Permissions API состояние неизвестно — пробуем определить точку
-    // (браузер сам решит, можно ли её выдать). С Permissions API ждём его ответа.
-    const hasPermApi = typeof navigator !== 'undefined' && !!navigator.permissions
-      && typeof navigator.permissions.query === 'function';
-    return geoPermState === 'unknown' && !hasPermApi;
+    // В браузере точку запрашиваем автоматически только при уже выданном
+    // разрешении; без него запрос идёт лишь по кнопке в карточке «Геолокация».
+    return geoPermState === 'granted';
   }
   function geoErrorCode(err) {
     if (!err) return 'unavailable';
@@ -626,16 +621,37 @@
     if (code === 'unavailable') return 'геолокация недоступна';
     return 'не удалось определить местоположение';
   }
+  function geoUiNativeStatus() {
+    if (!window.ParyNative || typeof window.ParyNative.getStatus !== 'function') return null;
+    const st = geoNativeStatus();
+    return st && st.location !== undefined ? st : null;
+  }
+  function setGeoError(text, bad) {
+    const el = $('geoAskError');
+    if (!el) return;
+    if (!text) { el.hidden = true; el.textContent = ''; el.className = 'geo-gate-status'; return; }
+    el.hidden = false;
+    el.textContent = text;
+    el.className = 'geo-gate-status' + (bad ? ' bad' : '');
+  }
   function updateGeoUI() {
     const statusEl = $('geoStatusText');
     const infoEl = $('geoInfoText');
     const btn = $('geoAllowBtn');
+    const hintEl = $('geoAskHint');
+    const stepsEl = $('geoAskSteps');
+    const retryBtn = $('geoAskRetryBtn');
+    const settingsBtn = $('geoAskSettingsBtn');
     if (!statusEl || !infoEl) return;
     const hasGeo = typeof navigator !== 'undefined' && !!navigator.geolocation;
     const nativeBridge = !!(window.ParyNative && typeof window.ParyNative.requestLocation === 'function');
     const supported = hasGeo || nativeBridge;
     const state = geoEffectiveState();
-    if (btn) btn.hidden = !supported || state === 'granted';
+    const setup = geoSetupStatus();
+    const kind = setup && setup.kind ? setup.kind : 'web-permission';
+    const nativeStatus = geoUiNativeStatus();
+    const nativeGeo = !!nativeStatus;
+    const samsung = nativeGeo && isSamsungStatus(nativeStatus);
     let permText = 'не запрашивалась';
     if (state === 'granted') permText = 'разрешена ✅';
     else if (state === 'denied') permText = 'запрещена ❌';
@@ -658,7 +674,69 @@
     } else if (geoLastError && state !== 'denied') {
       infoEl.textContent = `Местоположение не определено (${geoLastError.text}). Включите геолокацию и нажмите «Проверить, где я».`;
     } else {
-      infoEl.textContent = 'Геолокация нужна для напоминаний рядом с университетом.';
+      infoEl.textContent = 'Геолокация нужна для напоминаний рядом с университетом и карты.';
+    }
+
+    if (stepsEl) stepsEl.hidden = !samsung;
+    if (samsung) updateSamsungGeoSteps(nativeStatus);
+
+    if (hintEl) {
+      let hint = '';
+      if (samsung) {
+        hint = '';
+      } else if (nativeGeo) {
+        if (kind === 'native-location') hint = 'Выберите «При использовании», затем «Разрешить всегда» — уведомление о прибытии будет работать, даже когда приложение закрыто.';
+        else if (kind === 'native-background') hint = 'В настройках разрешений выберите «Разрешить всегда».';
+        else if (kind === 'native-gps-off') hint = 'Включите геолокацию в настройках телефона и вернитесь в приложение.';
+      } else if (kind === 'web-unsupported') {
+        hint = 'Геолокация не поддерживается.';
+      } else if (!(kind === 'ok' && geoSessionFix)) {
+        hint = 'Нажмите «Разрешить» в запросе браузера. Для фоновых напоминаний рядом с университетом установите APK.';
+      }
+      hintEl.textContent = hint;
+      hintEl.hidden = !hint;
+    }
+
+    let primaryLabel = '';
+    if (btn) {
+      if (!samsung && supported && setup.required) {
+        primaryLabel = ({
+          'native-location': '📍 Разрешить геолокацию',
+          'native-background': '📍 Разрешить «Всегда»',
+          'native-gps-off': '⚙️ Включить геолокацию',
+          'web-permission': '📍 Разрешить геолокацию',
+          'web-checking': '🔄 Проверить геолокацию',
+          'web-position-error': '🔄 Проверить снова',
+          'web-denied': '🔄 Проверить снова'
+        })[kind] || '';
+      }
+      btn.hidden = !primaryLabel;
+      if (primaryLabel) btn.textContent = primaryLabel;
+    }
+    if (retryBtn) {
+      retryBtn.hidden = !samsung;
+      retryBtn.textContent = '🔄 Проверить';
+    }
+    if (settingsBtn) {
+      settingsBtn.hidden = !nativeGeo || samsung;
+      settingsBtn.textContent = (window.ParyNative && typeof window.ParyNative.openLocationSettings === 'function')
+        ? '⚙️ Настройки геолокации'
+        : '⚙️ Настройки приложения';
+    }
+    const checkBtn = $('geoCheckBtn');
+    if (checkBtn) checkBtn.hidden = samsung || !supported || !!primaryLabel;
+
+    if (kind === 'web-denied') {
+      setGeoError('Доступ к геолокации запрещён. Разрешите геолокацию в настройках браузера и нажмите «Проверить снова».', true);
+    } else if (kind === 'web-position-error') {
+      const errText = geoLastError && geoLastError.text ? geoLastError.text : 'геолокация недоступна';
+      setGeoError('Разрешение есть, но координаты не определяются (' + errText + '). Включите геолокацию (GPS) в настройках устройства и нажмите «Проверить снова».', true);
+    } else if (kind === 'web-checking') {
+      setGeoError('Определяем местоположение…', false);
+    } else if (kind === 'web-unsupported') {
+      setGeoError('Геолокация не поддерживается.', true);
+    } else {
+      setGeoError('', false);
     }
   }
   function refreshGeoPermission() {
@@ -668,9 +746,8 @@
         geoPermState = res && res.state ? res.state : 'unknown';
         updateGeoUI();
         maybeRefreshGeo();
-        syncGeoGate(0);
         if (res && typeof res.addEventListener === 'function') {
-          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); maybeRefreshGeo(); syncGeoGate(0); });
+          res.addEventListener('change', () => { geoPermState = res.state; updateGeoUI(); maybeRefreshGeo(); });
         }
       }).catch(() => {});
     } catch (e) {}
@@ -697,7 +774,6 @@
     updateGeoUI();
     scheduleFriendsMapRender();
     scheduleNetPublish();
-    syncGeoGate(0);
     if (wasManual) {
       const d = geoDistance();
       const inside = d !== null && d <= geoConfig.radius;
@@ -720,7 +796,6 @@
     updateGeoUI();
     scheduleFriendsMapRender();
     scheduleNetPublish();
-    syncGeoGate(0);
     if (wasManual) showToast(code === 'permission' ? 'Разрешите доступ к геолокации в настройках' : 'Не удалось определить местоположение');
   }
   function refreshGeoPosition(manual) {
@@ -764,14 +839,6 @@
   }
   function setupGeo() {
     refreshGeoPermission();
-    const shareToggle = $('geoShareToggle');
-    if (shareToggle) {
-      shareToggle.checked = geoShare;
-      shareToggle.addEventListener('change', () => {
-        setGeoShare(!!shareToggle.checked);
-        if (geoShare) maybeRefreshGeo();
-      });
-    }
     const mapShareToggle = $('mapShareToggle');
     if (mapShareToggle) {
       mapShareToggle.checked = geoShare;
@@ -783,48 +850,20 @@
     updateGeoUI();
     const allow = $('geoAllowBtn');
     if (allow) allow.addEventListener('click', () => {
-      if (window.ParyNative && typeof window.ParyNative.requestLocationPermission === 'function') {
-        // В APK сначала спрашиваем системное разрешение, потом уже определяем точку.
-        try { window.ParyNative.requestLocationPermission(); } catch (e) {}
-        setTimeout(() => {
-          geoLastRefresh = 0;
-          if (window.ParyNative && typeof window.ParyNative.getStatus === 'function') updateNativeStatus();
-          refreshGeoPermission();
-          maybeRefreshGeo();
-        }, 2500);
-        return;
-      }
-      geoLastRefresh = 0;
-      refreshGeoPosition(true);
-    });
-    const askAllow = $('geoAskAllowBtn');
-    if (askAllow) askAllow.addEventListener('click', () => {
-      const status = geoGateStatus();
-      if (!status.required) { syncGeoGate(0); return; }
-      if (status.kind === 'native-location') {
-        // В APK: уведомления (Android 13+) → геолокация «При использовании» → «Всегда».
-        // Обязательное окно не закрываем: оно закроется само, когда разрешения появятся.
-        if (window.ParyNative && typeof window.ParyNative.requestStartupPermissions === 'function') {
-          try { window.ParyNative.requestStartupPermissions(); } catch (e) {}
-        } else if (window.ParyNative && typeof window.ParyNative.requestLocationPermission === 'function') {
-          try { window.ParyNative.requestLocationPermission(); } catch (e) {}
-        } else {
-          geoLastRefresh = 0;
-          refreshGeoPosition(true);
-        }
-        return;
-      }
-      if (status.kind === 'native-background') {
+      const status = geoSetupStatus();
+      if (status.kind === 'native-location' || status.kind === 'native-background') {
         if (window.ParyNative && typeof window.ParyNative.requestLocationPermission === 'function') {
           try { window.ParyNative.requestLocationPermission(); } catch (e) {}
-        } else if (window.ParyNative && typeof window.ParyNative.requestStartupPermissions === 'function') {
-          try { window.ParyNative.requestStartupPermissions(); } catch (e) {}
+          return;
         }
+        geoLastRefresh = 0;
+        refreshGeoPosition(true);
         return;
       }
       if (status.kind === 'native-gps-off') { openGeoSystemSettings(); return; }
+      if (status.kind === 'web-unsupported') return;
       // В браузере вызов geolocation из клика открывает системный запрос доступа,
-      // а после разрешения сразу определяем точку. Окно закроется после успешной точки.
+      // а после разрешения сразу определяем точку.
       refreshGeoPermission();
       geoLastRefresh = 0;
       refreshGeoPosition(true);
@@ -895,17 +934,12 @@
     maybeRefreshGeo();
   }
 
-  // ---------------- Обязательная геолокация при входе ----------------
-  // Приложение не работает, пока пользователь не включит геолокацию:
-  // в APK — разрешения «При использовании» и «Всегда» (для фонового
-  // уведомления о прибытии) и включённая геолокация в системе;
-  // в браузере — разрешение и успешно определённая точка.
-  // Окно нельзя закрыть: нет кнопки «Позже», Esc/фон игнорируются,
-  // а при попытке закрыть оно возвращается.
+  // ---------------- Геолокация в разделе «Карта» ----------------
+  // Приложение не блокируется и не запрашивает доступ при входе: геолокация
+  // нужна только для напоминаний рядом с университетом, геозоны прибытия и
+  // своей точки на карте. Статус, разрешения и мастер Samsung живут в «Карте».
   const SAMSUNG_SETUP_KEY = 'pary.samsung.setup.v1';
   const SAMSUNG_NEVER_SLEEP_KEY = 'pary.samsung.neverSleeping.v1';
-  let geoAskTimer = null;
-  let geoGateTimer = null;
   function geoNativeStatus() {
     if (!window.ParyNative || typeof window.ParyNative.getStatus !== 'function') return null;
     try {
@@ -913,7 +947,7 @@
       return st && typeof st === 'object' ? st : null;
     } catch (e) { return null; }
   }
-  function geoGateStatus() {
+  function geoSetupStatus() {
     const bridge = !!(window.ParyNative && typeof window.ParyNative.getStatus === 'function');
     if (bridge) {
       const st = geoNativeStatus();
@@ -937,12 +971,12 @@
     if (state === 'granted') return { required: true, kind: 'web-checking' };
     return { required: true, kind: 'web-permission' };
   }
-  function geoAskNeeded() { return geoGateStatus().required; }
+  function geoSetupNeeded() { return geoSetupStatus().required; }
   // ---------------- Мастер Samsung ----------------
   // Samsung сильнее остальных убивает фоновые приложения, поэтому для него
   // шаги показываются карточками с кнопками в нужные системные экраны и
-  // автопроверкой статуса после возвращения в приложение. Обязательные
-  // условия входа не меняются: «При использовании» + «Всегда» + GPS.
+  // автопроверкой статуса после возвращения в приложение. Геолокация при этом
+  // необязательна для входа: шаги находятся в разделе «Карта».
   function isSamsungStatus(st) {
     return !!(st && (st.samsung === true || String(st.manufacturer || '').trim().toLowerCase() === 'samsung'));
   }
@@ -1033,118 +1067,6 @@
     if (dlg && dlg.open) closeDialog(dlg);
     updateNativeStatus();
   }
-  function maybeShowSamsungSetup(delay) {
-    const dlg = $('samsungSetupDialog');
-    if (!dlg) return;
-    const st = geoNativeStatus();
-    if (!isSamsungStatus(st)) return;
-    if (needsRegistration() || geoAskNeeded() || samsungSetupSeen()) return;
-    if (samsungSetupComplete(st)) {
-      markSamsungSetupSeen('done');
-      return;
-    }
-    const run = () => {
-      const cur = $('samsungSetupDialog');
-      if (!cur) return;
-      const curSt = geoNativeStatus();
-      if (!isSamsungStatus(curSt) || needsRegistration() || geoAskNeeded() || samsungSetupSeen()) return;
-      if (samsungSetupComplete(curSt)) {
-        markSamsungSetupSeen('done');
-        updateNativeStatus();
-        return;
-      }
-      updateSamsungSetupUI();
-      if (!cur.open) openDialog(cur);
-    };
-    if (delay && delay > 0) setTimeout(run, delay);
-    else run();
-  }
-  function setGeoGateStatus(text, bad) {
-    const el = $('geoAskError');
-    if (!el) return;
-    if (!text) { el.hidden = true; el.textContent = ''; el.className = 'geo-gate-status'; return; }
-    el.hidden = false;
-    el.textContent = text;
-    el.className = 'geo-gate-status' + (bad ? ' bad' : '');
-  }
-  function updateGeoGateUI(status) {
-    const kind = status && status.kind ? status.kind : 'web-permission';
-    const native = kind.indexOf('native-') === 0;
-    const nativeStatus = native ? geoNativeStatus() : null;
-    const samsung = native && isSamsungStatus(nativeStatus);
-    const textEl = $('geoAskText');
-    const hintEl = $('geoAskHint');
-    const allowBtn = $('geoAskAllowBtn');
-    const retryBtn = $('geoAskRetryBtn');
-    const settingsBtn = $('geoAskSettingsBtn');
-    const stepsEl = $('geoAskSteps');
-    if (textEl) {
-      if (samsung) {
-        textEl.textContent = 'Без геолокации приложение не работает. Выполните шаги ниже — окно закроется само.';
-      } else if (kind === 'native-background') {
-        textEl.textContent = 'Остался один шаг: разрешите геолокацию «Всегда» — иначе приложение не откроется.';
-      } else if (kind === 'native-gps-off') {
-        textEl.textContent = 'Геолокация выключена в системе. Включите её — без геолокации приложение не работает.';
-      } else if (kind === 'web-denied' || kind === 'web-position-error') {
-        textEl.textContent = 'Без геолокации приложение не работает. Выполните шаг ниже — окно закроется само.';
-      } else if (kind === 'web-unsupported') {
-        textEl.textContent = 'На этом устройстве геолокация недоступна. Без неё приложение не работает.';
-      } else {
-        textEl.textContent = 'Без геолокации приложение не работает: напоминания о парах приходят только рядом с университетом.';
-      }
-    }
-    if (hintEl) {
-      hintEl.hidden = !!samsung;
-      if (samsung) {
-        hintEl.textContent = '';
-      } else if (kind === 'native-location') {
-        hintEl.textContent = 'Выберите «При использовании», затем «Разрешить всегда» — уведомление о прибытии будет работать, даже когда приложение закрыто.';
-      } else if (kind === 'native-background') {
-        hintEl.textContent = 'В настройках разрешений выберите «Разрешить всегда».';
-      } else if (kind === 'native-gps-off') {
-        hintEl.textContent = 'Включите геолокацию в настройках телефона и вернитесь в приложение.';
-      } else {
-        hintEl.textContent = 'В браузере нажмите «Разрешить» в запросе. Если запрос не появляется, включите геолокацию в настройках сайта. Для фоновых уведомлений установите APK.';
-      }
-    }
-    if (stepsEl) stepsEl.hidden = !samsung;
-    if (samsung) updateSamsungGeoSteps(nativeStatus);
-    if (allowBtn) {
-      allowBtn.hidden = !!samsung;
-      allowBtn.textContent = ({
-        'native-location': '📍 Разрешить геолокацию',
-        'native-background': '📍 Разрешить «Всегда»',
-        'native-gps-off': '⚙️ Включить геолокацию',
-        'web-permission': '📍 Разрешить геолокацию',
-        'web-checking': '🔄 Проверить геолокацию',
-        'web-position-error': '🔄 Проверить снова',
-        'web-denied': '🔄 Проверить снова',
-        'web-unsupported': '🔄 Проверить снова'
-      })[kind] || '📍 Разрешить геолокацию';
-    }
-    if (retryBtn) {
-      retryBtn.hidden = !native;
-      retryBtn.textContent = samsung ? '🔄 Проверить' : '🔄 Проверить снова';
-    }
-    if (settingsBtn) {
-      settingsBtn.hidden = !native || samsung;
-      settingsBtn.textContent = (window.ParyNative && typeof window.ParyNative.openLocationSettings === 'function')
-        ? '⚙️ Настройки геолокации'
-        : '⚙️ Настройки приложения';
-    }
-    if (kind === 'web-denied') {
-      setGeoGateStatus('Доступ к геолокации запрещён. Разрешите геолокацию в настройках браузера и нажмите «Проверить снова».', true);
-    } else if (kind === 'web-position-error') {
-      const errText = geoLastError && geoLastError.text ? geoLastError.text : 'геолокация недоступна';
-      setGeoGateStatus('Разрешение есть, но координаты не определяются (' + errText + '). Включите геолокацию (GPS) в настройках устройства и нажмите «Проверить снова».', true);
-    } else if (kind === 'web-checking') {
-      setGeoGateStatus('Определяем местоположение…', false);
-    } else if (kind === 'web-unsupported') {
-      setGeoGateStatus('Геолокация не поддерживается.', true);
-    } else {
-      setGeoGateStatus('', false);
-    }
-  }
   function openGeoSystemSettings() {
     if (!window.ParyNative) return;
     try {
@@ -1156,54 +1078,16 @@
     if (window.ParyNative) {
       updateNativeStatus();
       refreshGeoPermission();
+      updateGeoUI();
       geoLastRefresh = 0;
       if (geoNativeGranted() === true) maybeRefreshGeo();
     } else {
       refreshGeoPermission();
+      updateGeoUI();
       geoLastRefresh = 0;
       if (geoTrackingAllowed()) refreshGeoPosition(true);
     }
-    syncGeoGate(0);
   }
-  function syncGeoGate(delay) {
-    if (geoAskTimer) { clearTimeout(geoAskTimer); geoAskTimer = null; }
-    const run = () => {
-      geoAskTimer = null;
-      const dlg = $('geoAskDialog');
-      if (!dlg) return;
-      if (geoGateTimer) { clearTimeout(geoGateTimer); geoGateTimer = null; }
-      const reg = $('registerDialog');
-      const regOpen = !!(reg && reg.open);
-      const status = geoGateStatus();
-      if (status.required && (needsRegistration() || regOpen)) {
-        if (dlg.open) closeDialog(dlg);
-        return;
-      }
-      if (!status.required) {
-        if (dlg.open) closeDialog(dlg);
-        // Геолокация настроена — на Samsung предлагаем добить фон (батарея и «Не спящие приложения»).
-        maybeShowSamsungSetup(0);
-        return;
-      }
-      updateGeoGateUI(status);
-      if (!dlg.open) {
-        // Обязательное окно перекрывает всё остальное: закрываем открытые разделы настроек/ИИ.
-        if ($('settingsDialog') && $('settingsDialog').open) closeDialog($('settingsDialog'));
-        if ($('aiDialog') && $('aiDialog').open) closeDialog($('aiDialog'));
-        if ($('samsungSetupDialog') && $('samsungSetupDialog').open) closeDialog($('samsungSetupDialog'));
-        openDialog(dlg);
-      }
-      if (status.kind === 'web-checking' && !geoBusy) {
-        // Разрешение уже есть — сразу пробуем получить точку, не дожидаясь нажатия.
-        geoLastRefresh = 0;
-        refreshGeoPosition(false);
-      }
-    };
-    if (delay && delay > 0) geoAskTimer = setTimeout(run, delay);
-    else run();
-  }
-  // Прежнее имя функции: теперь это обязательная проверка геолокации при входе.
-  function maybeAskGeoOnEntry(delay) { syncGeoGate(delay == null ? 700 : delay); }
 
   let net = null;
   let netConnected = false;
@@ -4855,7 +4739,7 @@
       const hint = $('nativeHintText');
       if (hint) {
         hint.textContent = samsung
-          ? 'Samsung: выполните шаги мастера — батарея без ограничений и «Не спящие приложения».'
+          ? 'Samsung: фон и геолокация настраиваются в разделе «Карта».'
           : 'На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.';
       }
       const autoBtn = $('nativeAutostartBtn');
@@ -5185,7 +5069,6 @@
         try { window.ParyNative[method](); } catch (e) {}
       });
     };
-    bind('nativeLocationBtn', 'requestLocationPermission');
     bind('nativeExactAlarmBtn', 'openExactAlarmSettings');
     bind('nativeAppSettingsBtn', 'openAppSettings');
     bind('nativeAutostartBtn', 'openAutostartSettings');
@@ -5212,6 +5095,7 @@
   window.__paryOnNativeResume = () => {
     updateNativeStatus();
     updateSamsungSetupUI();
+    updateGeoUI();
     refreshGeoPermission();
     geoLastRefresh = 0;
     maybeRefreshGeo();
@@ -5222,7 +5106,6 @@
     scheduleNetPublish();
     renderAppUpdate();
     loadAppUpdateInfo(false);
-    maybeAskGeoOnEntry(500);
   };
   window.__paryBuildReminderPlan = buildReminderPlan;
   window.__paryBuildNetSnapshot = buildNetSnapshot;
@@ -5252,12 +5135,10 @@
   window.__paryFriendsFitAll = friendsMapFitAll;
   window.__paryFriendsCenter = friendsMapCenterAlmalyk;
   window.__paryFriendShareOn = friendShareOn;
-  window.__paryGeoAskNeeded = geoAskNeeded;
-  window.__paryGeoGateStatus = geoGateStatus;
-  window.__parySyncGeoGate = syncGeoGate;
+  window.__paryGeoSetupNeeded = geoSetupNeeded;
+  window.__paryGeoSetupStatus = geoSetupStatus;
   window.__parySetSettingsTab = setSettingsTab;
   window.__paryGetSettingsTab = () => settingsTab;
-  window.__paryMaybeAskGeoOnEntry = maybeAskGeoOnEntry;
   window.__paryHandleGeoArrival = handleGeoArrival;
   window.__paryArrivalState = loadArrivalState;
   window.__paryProfileComplete = profileComplete;
@@ -5407,7 +5288,6 @@
     const dlg = $('registerDialog');
     if (!dlg) return false;
     if (!force && profileComplete()) return false;
-    closeDialog($('geoAskDialog'));
     const p = state.profile || {};
     if ($('regNameInput')) $('regNameInput').value = p.name || '';
     if ($('regGroupInput')) $('regGroupInput').value = p.group || '';
@@ -5448,8 +5328,6 @@
     if ($('profileGroupInput')) $('profileGroupInput').value = group;
     showToast('Профиль сохранён');
     scheduleNetPublish();
-    // Сразу после регистрации при входе просим доступ к геолокации и фону.
-    maybeAskGeoOnEntry(500);
   }
 
   // ---------------- Ошибки форм / закрытие диалогов ----------------
@@ -5474,25 +5352,14 @@
     dlg.addEventListener('click', (e) => {
       if (e.target !== dlg) return;
       if (dlg.id === 'registerDialog' && needsRegistration()) return;
-      if (dlg.id === 'geoAskDialog' && geoAskNeeded()) return;
       closeDialog(dlg);
     });
     dlg.addEventListener('cancel', (e) => {
-      if ((dlg.id === 'registerDialog' && needsRegistration()) || (dlg.id === 'geoAskDialog' && geoAskNeeded())) {
+      if (dlg.id === 'registerDialog' && needsRegistration()) {
         if (e && typeof e.preventDefault === 'function') e.preventDefault();
       }
     });
   });
-  const geoGateDlg = $('geoAskDialog');
-  if (geoGateDlg) {
-    geoGateDlg.addEventListener('close', () => {
-      // Обязательное окно нельзя закрыть, пока геолокация не включена: возвращаем его.
-      if (geoAskNeeded() && !needsRegistration()) {
-        if (geoGateTimer) clearTimeout(geoGateTimer);
-        geoGateTimer = setTimeout(() => { geoGateTimer = null; if (geoAskNeeded() && !needsRegistration()) syncGeoGate(0); }, 0);
-      }
-    });
-  }
   const samsungSetupDlg = $('samsungSetupDialog');
   if (samsungSetupDlg) {
     samsungSetupDlg.addEventListener('close', () => {
@@ -5550,7 +5417,6 @@
     updatePermissionUI();
     handleShareHash();
     maybeShowRegistration();
-    maybeAskGeoOnEntry(900);
     if (mapOpenFromUrl()) switchTab('map');
     window.addEventListener('hashchange', handleShareHash);
 
