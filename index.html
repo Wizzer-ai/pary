@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css?v=37">
+  <link rel="stylesheet" href="styles.css?v=38">
 </head>
 <body>
   <div class="app" id="app">
@@ -144,22 +144,28 @@
         </div>
 
         <div class="card map-share">
-          <label class="map-share-label" for="mapShareLink">Ваша ссылка на карту</label>
+          <label class="map-share-label" for="mapShareLink">Ваша ссылка для друзей</label>
           <div class="map-share-row">
             <input type="text" id="mapShareLink" class="map-share-input" readonly value="">
             <button type="button" class="btn btn-outline btn-sm" id="mapCopyBtn">Скопировать</button>
           </div>
-          <p class="muted small map-share-hint">Кто откроет вашу ссылку, увидит вас и других участников вашей карты.</p>
+          <p class="muted small map-share-hint">Друг откроет ссылку и отправит заявку. Геолокацию видят только взаимные друзья.</p>
           <div class="share-actions">
-            <button type="button" class="btn btn-primary btn-sm" id="mapShareBtn">Поделиться картой</button>
+            <button type="button" class="btn btn-primary btn-sm" id="mapShareBtn">Поделиться ссылкой</button>
           </div>
         </div>
 
-        <div class="card map-share" id="mapJoinedCard" hidden>
-          <p class="muted small" id="mapJoinedText"></p>
-          <div class="share-actions">
-            <button type="button" class="btn btn-outline btn-sm" id="mapLeaveJoinedBtn">Выйти из чужих карт</button>
+        <div class="card map-share" id="friendAddCard">
+          <label class="map-share-label" for="friendAddInput">Добавить друга по ссылке</label>
+          <div class="map-share-row">
+            <input type="text" id="friendAddInput" class="map-share-input" placeholder="Вставьте ссылку друга" autocomplete="off" autocapitalize="off" spellcheck="false">
+            <button type="button" class="btn btn-primary btn-sm" id="friendAddBtn">Добавить</button>
           </div>
+        </div>
+
+        <div class="card friend-requests-card" id="friendRequestsCard" hidden>
+          <div class="map-share-label">Заявки в друзья <span class="muted small" id="friendRequestsCount"></span></div>
+          <div id="friendRequestsList" class="friend-list"></div>
         </div>
 
         <div class="card friends-map-card">
@@ -180,6 +186,11 @@
             <input type="checkbox" id="mapShareToggle" checked>
             <span>Показывать моё местоположение на карте</span>
           </label>
+        </div>
+
+        <div class="card friend-list-card" id="friendListCard">
+          <div class="map-share-label">Мои друзья <span class="muted small" id="friendListCount"></span></div>
+          <div id="friendList" class="friend-list"></div>
         </div>
 
         <div class="card map-share geo-card" id="geoCard">
@@ -831,12 +842,12 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=37" defer></script>
-  <script src="preset.js?v=37" defer></script>
-  <script src="ai-config.js?v=37" defer></script>
-  <script src="admin-config.js?v=37" defer></script>
-  <script src="net.js?v=37" defer></script>
-  <script src="vendor/leaflet/leaflet.js?v=37" defer></script>
-  <script src="app.js?v=37" defer></script>
+  <script src="vendor/qrcode.js?v=38" defer></script>
+  <script src="preset.js?v=38" defer></script>
+  <script src="ai-config.js?v=38" defer></script>
+  <script src="admin-config.js?v=38" defer></script>
+  <script src="net.js?v=38" defer></script>
+  <script src="vendor/leaflet/leaflet.js?v=38" defer></script>
+  <script src="app.js?v=38" defer></script>
 </body>
 </html>

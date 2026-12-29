@@ -572,86 +572,247 @@
       },
       stop() {
         stopped = true;
-        conns.forEach((c) => c.close());
+        conns.forEach((c) => { try { c.close(); } catch (e) {} });
+        [...status.keys()].forEach((u) => status.set(u, false));
+        emitStatus();
       }
     };
   }
 
-  // ---------------- Карта друзей: личные круги по ссылкам ----------------
-  // Круг — случайный идентификатор из личной ссылки #map=<circle>. Устройство
-  // подписывается только на свои круги (личный и те, по чьим ссылкам перешло)
-  // и публикует в них только мини-снимок для карты (имя, группа, статус и
-  // точка) в топик pary/v1/map/<circle>/peers/<deviceId> — без расписания,
-  // долгов, заметок и журнала действий. Участники одного круга видят друг
-  // друга, устройства из общей комнаты и чужих кругов на карту не попадают.
-  const MAP_TOPIC_PREFIX = 'pary/v1/map/';
-  const MAP_CIRCLE_RE = /^[A-Za-z0-9_-]{6,64}$/;
-  function validMapCircle(value) {
+  // ---------------- Друзья и карта: заявки, взаимность и шифрование ----------------
+  // У каждого устройства есть личный круг-приглашение (случайный id из ссылки
+  // #map=<circle>.<fp>), долговременная пара ключей ECDH P-256 и топик-«входящие»
+  // pary/v1/friends/invite/<circle>/inbox/<msgId>. Заявка в друзья, принятие,
+  // отклонение, отмена и удаление шифруются на общем секрете ECDH отправителя и
+  // получателя (AES-GCM): прочитать их не может даже тот, у кого есть ссылка.
+  // Координаты публикуются только для взаимных друзей в персональный топик
+  // pary/v1/friends/invite/<circle>/loc/<ownerId>/<friendId>, зашифрованный парным
+  // ключом. При удалении из друзей топик очищается retained-пустым сообщением.
+  // Старый формат pary/v1/map/... больше не используется (только очистка).
+  const FRIENDS_TOPIC_PREFIX = 'pary/v1/friends/';
+  const LEGACY_MAP_TOPIC_PREFIX = 'pary/v1/map/';
+  const FRIEND_CIRCLE_RE = /^[A-Za-z0-9_-]{6,64}$/;
+  const FRIEND_FP_RE = /^[A-Za-z0-9_-]{6,32}$/;
+  const FRIEND_DEVICE_RE = /^[A-Za-z0-9_-]{4,64}$/;
+  const FRIEND_MSG_RE = /^[A-Za-z0-9_-]{6,64}$/;
+  const FRIEND_JWK_PART_RE = /^[A-Za-z0-9_-]{20,120}$/;
+
+  function validFriendCircle(value) {
     const v = String(value == null ? '' : value).trim();
-    return MAP_CIRCLE_RE.test(v) ? v : '';
+    return FRIEND_CIRCLE_RE.test(v) ? v : '';
   }
-  function connectMap(opts) {
+  // Совместимый псевдоним для старых вызовов.
+  const validMapCircle = validFriendCircle;
+  function validFriendFingerprint(value) {
+    const v = String(value == null ? '' : value).trim();
+    return FRIEND_FP_RE.test(v) ? v : '';
+  }
+  function validFriendDeviceId(value) {
+    const v = String(value == null ? '' : value).trim();
+    return FRIEND_DEVICE_RE.test(v) ? v : '';
+  }
+  function validFriendMsgId(value) {
+    const v = String(value == null ? '' : value).trim();
+    return FRIEND_MSG_RE.test(v) ? v : '';
+  }
+  function validFriendPublicKey(pub) {
+    return !!(pub && typeof pub === 'object' && pub.kty === 'EC' && pub.crv === 'P-256'
+      && typeof pub.x === 'string' && FRIEND_JWK_PART_RE.test(pub.x)
+      && typeof pub.y === 'string' && FRIEND_JWK_PART_RE.test(pub.y)
+      && pub.d === undefined);
+  }
+
+  function friendSubtle() {
+    const c = root.crypto || (typeof globalThis !== 'undefined' ? globalThis.crypto : null);
+    return c && c.subtle ? c.subtle : null;
+  }
+  function b64uEncode(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+  }
+  function b64uDecode(text) {
+    try {
+      const s = String(text || '').replace(/-/g, '+').replace(/_/g, '/');
+      const pad = '='.repeat((4 - (s.length % 4)) % 4);
+      const bin = atob(s + pad);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch (e) { return null; }
+  }
+  async function publicKeyFingerprint(pub) {
+    if (!validFriendPublicKey(pub)) throw new Error('bad public key');
+    const subtle = friendSubtle();
+    if (!subtle) throw new Error('crypto is not available');
+    const x = b64uDecode(pub.x), y = b64uDecode(pub.y);
+    if (!x || !y || x.length !== 32 || y.length !== 32) throw new Error('bad public key');
+    const raw = new Uint8Array(65);
+    raw[0] = 4; raw.set(x, 1); raw.set(y, 33);
+    const hash = await subtle.digest('SHA-256', raw);
+    return b64uEncode(new Uint8Array(hash)).slice(0, 12);
+  }
+  async function generateFriendIdentity() {
+    const subtle = friendSubtle();
+    if (!subtle) throw new Error('crypto is not available');
+    const pair = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+    const privateJwk = await subtle.exportKey('jwk', pair.privateKey);
+    const publicJwk = { kty: 'EC', crv: 'P-256', x: privateJwk.x, y: privateJwk.y };
+    const fingerprint = await publicKeyFingerprint(publicJwk);
+    return { v: 1, privateJwk, publicJwk, fingerprint };
+  }
+  async function deriveFriendKey(privateJwk, peerPublicJwk) {
+    const subtle = friendSubtle();
+    if (!subtle) throw new Error('crypto is not available');
+    if (!privateJwk || !privateJwk.d || !validFriendPublicKey(peerPublicJwk)) throw new Error('bad friend key');
+    const priv = await subtle.importKey('jwk', privateJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, ['deriveBits']);
+    const pub = await subtle.importKey('jwk', peerPublicJwk, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+    const bits = await subtle.deriveBits({ name: 'ECDH', public: pub }, priv, 256);
+    const hash = await subtle.digest('SHA-256', new Uint8Array(bits));
+    return subtle.importKey('raw', hash, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+  async function encryptJsonWithKey(key, obj) {
+    const subtle = friendSubtle();
+    if (!subtle) throw new Error('crypto is not available');
+    const iv = new Uint8Array(12);
+    const c = root.crypto || globalThis.crypto;
+    if (c && typeof c.getRandomValues === 'function') c.getRandomValues(iv);
+    else for (let i = 0; i < iv.length; i++) iv[i] = Math.floor(Math.random() * 256);
+    const data = utf8Bytes(JSON.stringify(obj));
+    const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+    return { iv: b64uEncode(iv), ct: b64uEncode(new Uint8Array(ct)) };
+  }
+  async function decryptJsonWithKey(key, enc) {
+    const subtle = friendSubtle();
+    if (!subtle || !enc || typeof enc !== 'object') return null;
+    const iv = b64uDecode(enc.iv), ct = b64uDecode(enc.ct);
+    if (!iv || iv.length !== 12 || !ct || !ct.length) return null;
+    try {
+      const plain = await subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+      const obj = JSON.parse(dec.decode(plain));
+      return obj && typeof obj === 'object' ? obj : null;
+    } catch (e) { return null; }
+  }
+  async function encryptJsonFor(privateJwk, peerPublicJwk, obj) {
+    const key = await deriveFriendKey(privateJwk, peerPublicJwk);
+    return encryptJsonWithKey(key, obj);
+  }
+  async function decryptJsonFrom(privateJwk, peerPublicJwk, enc) {
+    try {
+      const key = await deriveFriendKey(privateJwk, peerPublicJwk);
+      return await decryptJsonWithKey(key, enc);
+    } catch (e) { return null; }
+  }
+
+  function connectFriends(opts) {
     opts = opts || {};
     const brokers = Array.isArray(opts.brokers) ? opts.brokers.filter(Boolean) : [];
     const handlers = {
-      onPeer: opts.onPeer || function () {},
+      onMessage: opts.onMessage || function () {},
+      onInvite: opts.onInvite || function () {},
+      onLocation: opts.onLocation || function () {},
       onStatus: opts.onStatus || function () {}
     };
+    const identity = opts.identity && opts.identity.privateJwk && validFriendPublicKey(opts.identity.publicJwk) ? opts.identity : null;
+    const myCircle = validFriendCircle(opts.myCircle);
+    const myDeviceId = validFriendDeviceId(opts.deviceId);
     const clientId = String(opts.clientId || ('pary_' + Math.random().toString(16).slice(2, 10))).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 20) || 'pary_client';
     const conns = [];
     const status = new Map();
-    let circles = [];
-    let lastSnapshot = null;
+    const watchedInvites = new Set();
+    const friends = new Map(); // deviceId -> {deviceId, circle, pub}
+    const keyCache = new Map();
+    const lastEnvelopes = new Map(); // deviceId -> {v:1, enc} для повторной публикации после реконнекта
+    let lastLocation = null;
     let stopped = false;
 
-    function emitStatus() {
+    function emitStatus(extra) {
       const connected = [...status.entries()].filter(([, v]) => v).map(([k]) => k);
-      handlers.onStatus({ connected: connected.length > 0, connectedBrokers: connected, total: conns.length });
+      handlers.onStatus(Object.assign({ connected: connected.length > 0, connectedBrokers: connected, total: conns.length }, extra || {}));
     }
-    function topicFor(circle) {
-      return MAP_TOPIC_PREFIX + circle + '/peers/+';
+    function topicInvite(circle) { return FRIENDS_TOPIC_PREFIX + 'invite/' + circle; }
+    function topicInboxWildcard(circle) { return FRIENDS_TOPIC_PREFIX + 'invite/' + circle + '/inbox/+'; }
+    function topicInboxMsg(circle, msgId) { return FRIENDS_TOPIC_PREFIX + 'invite/' + circle + '/inbox/' + msgId; }
+    function topicLoc(circle, ownerId, friendId) { return FRIENDS_TOPIC_PREFIX + 'invite/' + circle + '/loc/' + ownerId + '/' + friendId; }
+    function locSubTopic(f) { return topicLoc(f.circle, f.deviceId, myDeviceId); }
+    function myLocTopic(f) { return topicLoc(myCircle, myDeviceId, f.deviceId); }
+    function keyFor(peerPub) {
+      const cacheKey = peerPub.x + '.' + peerPub.y;
+      if (!keyCache.has(cacheKey)) {
+        const p = deriveFriendKey(identity.privateJwk, peerPub).catch((e) => { keyCache.delete(cacheKey); throw e; });
+        keyCache.set(cacheKey, p);
+      }
+      return keyCache.get(cacheKey);
     }
-    function publishTo(conn, snapshot, circle, retain) {
-      const topic = MAP_TOPIC_PREFIX + circle + '/peers/' + snapshot.deviceId;
-      conn.publish(topic, Object.assign({}, snapshot, { circle }), retain);
+    function ownInviteBody() {
+      return { v: 1, invite: myCircle, pub: identity.publicJwk, updatedAt: Date.now() };
     }
-    function publishCleared(conn, circle, deviceId) {
-      if (!deviceId) return;
-      const topic = MAP_TOPIC_PREFIX + circle + '/peers/' + deviceId;
-      conn.publish(topic, { v: 1, circle, deviceId, cleared: true, updatedAt: Date.now() }, true);
+    function publishInviteTo(conn) {
+      if (!identity || !myCircle) return;
+      conn.publish(topicInvite(myCircle), ownInviteBody(), true);
+    }
+    function publishEnvelopeTo(conn, f, env) {
+      conn.publish(myLocTopic(f), env, true);
     }
 
-    if (!brokers.length) {
-      handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
+    const enabled = !!(brokers.length && identity && myCircle && myDeviceId);
+    if (!enabled) {
+      handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true, reason: !brokers.length ? 'no-brokers' : (!identity ? 'no-identity' : (!myCircle ? 'no-circle' : 'no-device')) });
     } else {
       brokers.forEach((url, idx) => {
         const conn = new MqttConnection(url, {
-          clientId: (clientId + '_m' + idx).slice(0, 23),
+          clientId: (clientId + '_f' + idx).slice(0, 23),
           WebSocket: opts.WebSocket,
-          onStatus: (up) => {
-            status.set(url, up);
-            emitStatus();
-          },
+          onStatus: (up) => { status.set(url, up); emitStatus(); },
           onConnect: () => {
-            circles.forEach((c) => conn.subscribe(topicFor(c)));
-            if (lastSnapshot && lastSnapshot.deviceId) {
-              circles.forEach((c) => publishTo(conn, lastSnapshot, c, true));
-            }
+            conn.subscribe(topicInboxWildcard(myCircle));
+            watchedInvites.forEach((c) => conn.subscribe(topicInvite(c)));
+            friends.forEach((f) => conn.subscribe(locSubTopic(f)));
+            publishInviteTo(conn);
+            friends.forEach((f) => {
+              const env = lastEnvelopes.get(f.deviceId);
+              if (env) publishEnvelopeTo(conn, f, env);
+            });
           },
           onPublish: (topic, payload) => {
-            if (!topic.startsWith(MAP_TOPIC_PREFIX)) return;
-            const rest = topic.slice(MAP_TOPIC_PREFIX.length);
-            const parts = rest.split('/');
-            if (parts.length !== 3 || parts[1] !== 'peers' || !parts[2]) return;
-            const circle = validMapCircle(parts[0]);
-            if (!circle || !circles.includes(circle)) return;
-            let data;
-            try { data = JSON.parse(payload); } catch (e) { return; }
-            if (!data || typeof data !== 'object' || data.v !== 1 || !data.deviceId) return;
-            const devId = String(data.deviceId).slice(0, 64);
-            if (devId !== parts[2]) return;
-            if (data.circle !== undefined && String(data.circle) !== circle) return;
-            handlers.onPeer(data, circle);
+            if (!topic.startsWith(FRIENDS_TOPIC_PREFIX)) return;
+            const parts = topic.slice(FRIENDS_TOPIC_PREFIX.length).split('/');
+            if (parts[0] !== 'invite') return;
+            if (parts.length === 2) {
+              const circle = validFriendCircle(parts[1]);
+              if (!circle || !watchedInvites.has(circle)) return;
+              let data;
+              try { data = JSON.parse(payload); } catch (e) { return; }
+              if (!data || typeof data !== 'object' || data.v !== 1 || data.invite !== circle || !validFriendPublicKey(data.pub)) return;
+              handlers.onInvite({ invite: circle, pub: data.pub, updatedAt: Number(data.updatedAt) || 0 });
+              return;
+            }
+            if (parts.length === 4 && parts[2] === 'inbox') {
+              const circle = validFriendCircle(parts[1]);
+              const msgId = validFriendMsgId(parts[3]);
+              if (!circle || circle !== myCircle || !msgId) return;
+              let data;
+              try { data = JSON.parse(payload); } catch (e) { return; }
+              if (!data || typeof data !== 'object' || data.v !== 1 || !validFriendPublicKey(data.pub) || !data.enc) return;
+              keyFor(data.pub).then((key) => decryptJsonWithKey(key, data.enc)).then((msg) => {
+                if (msg && typeof msg === 'object') handlers.onMessage(msg, { msgId, circle, fromPub: data.pub, ts: Number(data.ts) || 0 });
+              }).catch(() => {});
+              return;
+            }
+            if (parts.length === 5 && parts[2] === 'loc') {
+              const circle = validFriendCircle(parts[1]);
+              const ownerId = validFriendDeviceId(parts[3]);
+              const friendId = validFriendDeviceId(parts[4]);
+              if (!circle || !ownerId || !friendId || friendId !== myDeviceId) return;
+              const f = friends.get(ownerId);
+              if (!f || f.circle !== circle) return;
+              let data;
+              try { data = JSON.parse(payload); } catch (e) { return; }
+              if (!data || typeof data !== 'object' || data.v !== 1 || !data.enc) return;
+              keyFor(f.pub).then((key) => decryptJsonWithKey(key, data.enc)).then((snap) => {
+                if (snap && typeof snap === 'object') handlers.onLocation(snap, { circle, ownerId, friendId, fromPub: f.pub });
+              }).catch(() => {});
+            }
           }
         });
         conns.push(conn);
@@ -659,40 +820,124 @@
       });
     }
 
+    function setFriends(list) {
+      if (stopped || !enabled) return Promise.resolve(false);
+      const next = new Map();
+      (Array.isArray(list) ? list : []).forEach((raw) => {
+        if (!raw || typeof raw !== 'object') return;
+        const deviceId = validFriendDeviceId(raw.deviceId);
+        const circle = validFriendCircle(raw.circle);
+        if (!deviceId || !circle || deviceId === myDeviceId || !validFriendPublicKey(raw.pub)) return;
+        next.set(deviceId, { deviceId, circle, pub: raw.pub });
+      });
+      const removed = [], added = [], changed = [];
+      friends.forEach((f, id) => {
+        const n = next.get(id);
+        if (!n) { removed.push(f); return; }
+        if (n.circle !== f.circle || n.pub.x !== f.pub.x || n.pub.y !== f.pub.y) changed.push({ old: f, cur: n });
+      });
+      next.forEach((n, id) => { if (!friends.has(id)) added.push(n); });
+      friends.clear();
+      next.forEach((n, id) => friends.set(id, n));
+
+      const tasks = [];
+      conns.forEach((conn) => {
+        removed.forEach((f) => {
+          conn.unsubscribe(locSubTopic(f));
+          lastEnvelopes.delete(f.deviceId);
+          conn.publish(myLocTopic(f), '', true);
+        });
+        changed.forEach(({ old, cur }) => {
+          conn.unsubscribe(locSubTopic(old));
+          lastEnvelopes.delete(cur.deviceId);
+          conn.subscribe(locSubTopic(cur));
+        });
+        added.forEach((f) => conn.subscribe(locSubTopic(f)));
+      });
+      const fresh = added.concat(changed.map((x) => x.cur));
+      fresh.forEach((f) => {
+        if (!lastLocation) return;
+        tasks.push(keyFor(f.pub).then((key) => encryptJsonWithKey(key, lastLocation)).then((enc) => {
+          if (stopped || friends.get(f.deviceId) !== f) return false;
+          const env = { v: 1, enc };
+          lastEnvelopes.set(f.deviceId, env);
+          conns.forEach((conn) => publishEnvelopeTo(conn, f, env));
+          return true;
+        }).catch(() => false));
+      });
+      return Promise.all(tasks).then(() => true);
+    }
+
+    function publishLocation(snapshot) {
+      if (stopped || !enabled || !snapshot || typeof snapshot !== 'object') return Promise.resolve(false);
+      lastLocation = snapshot;
+      const list = [...friends.values()];
+      return Promise.all(list.map((f) => keyFor(f.pub).then((key) => encryptJsonWithKey(key, snapshot)).then((enc) => {
+        if (stopped || friends.get(f.deviceId) !== f) return false;
+        const env = { v: 1, enc };
+        lastEnvelopes.set(f.deviceId, env);
+        conns.forEach((conn) => publishEnvelopeTo(conn, f, env));
+        return true;
+      }).catch(() => false))).then((res) => res.some(Boolean));
+    }
+
+    function sendMessage(toCircle, recipientPub, msgId, payload) {
+      if (stopped || !enabled) return Promise.resolve(false);
+      const circle = validFriendCircle(toCircle);
+      const id = validFriendMsgId(msgId);
+      if (!circle || !id || !validFriendPublicKey(recipientPub) || !payload || typeof payload !== 'object') return Promise.resolve(false);
+      return keyFor(recipientPub).then((key) => encryptJsonWithKey(key, payload)).then((enc) => {
+        const env = { v: 1, pub: identity.publicJwk, ts: Date.now(), enc };
+        conns.forEach((conn) => conn.publish(topicInboxMsg(circle, id), env, true));
+        return true;
+      }).catch(() => false);
+    }
+
     return {
+      enabled,
       isConnected() { return [...status.values()].some(Boolean); },
-      circles() { return circles.slice(); },
-      setCircles(list) {
-        if (stopped) return;
-        const next = [];
-        (Array.isArray(list) ? list : []).forEach((raw) => {
-          const c = validMapCircle(raw);
-          if (c && !next.includes(c)) next.push(c);
-        });
-        const added = next.filter((c) => !circles.includes(c));
-        const removed = circles.filter((c) => !next.includes(c));
-        circles = next;
-        conns.forEach((conn) => {
-          added.forEach((c) => conn.subscribe(topicFor(c)));
-          if (lastSnapshot && lastSnapshot.deviceId) {
-            added.forEach((c) => publishTo(conn, lastSnapshot, c, true));
-          }
-          removed.forEach((c) => {
-            conn.unsubscribe(topicFor(c));
-            publishCleared(conn, c, lastSnapshot && lastSnapshot.deviceId);
-          });
-        });
+      watchInvite(circle) {
+        const c = validFriendCircle(circle);
+        if (!c || stopped || !enabled) return false;
+        watchedInvites.add(c);
+        conns.forEach((conn) => conn.subscribe(topicInvite(c)));
+        return true;
       },
-      publishMap(snapshot) {
-        if (stopped || !snapshot || !snapshot.deviceId) return;
-        lastSnapshot = snapshot;
-        conns.forEach((conn) => {
-          circles.forEach((c) => publishTo(conn, snapshot, c, true));
-        });
+      unwatchInvite(circle) {
+        const c = validFriendCircle(circle);
+        if (!c || !enabled) return false;
+        watchedInvites.delete(c);
+        conns.forEach((conn) => conn.unsubscribe(topicInvite(c)));
+        return true;
+      },
+      publishInvite() {
+        if (stopped || !enabled) return false;
+        conns.forEach((conn) => publishInviteTo(conn));
+        return true;
+      },
+      setFriends,
+      publishLocation,
+      sendMessage,
+      clearInbox(circle, msgId) {
+        const c = validFriendCircle(circle);
+        const id = validFriendMsgId(msgId);
+        if (!c || !id || stopped || !enabled) return false;
+        conns.forEach((conn) => conn.publish(topicInboxMsg(c, id), '', true));
+        return true;
+      },
+      publishLegacyClear(circle, deviceId) {
+        const c = validFriendCircle(circle);
+        const id = validFriendDeviceId(deviceId);
+        if (!c || !id || stopped || !enabled) return false;
+        const body = { v: 1, circle: c, deviceId: id, cleared: true, updatedAt: Date.now() };
+        conns.forEach((conn) => conn.publish(LEGACY_MAP_TOPIC_PREFIX + c + '/peers/' + id, body, true));
+        return true;
       },
       stop() {
         stopped = true;
-        conns.forEach((c) => c.close());
+        conns.forEach((c) => { try { c.close(); } catch (e) {} });
+        [...status.keys()].forEach((u) => status.set(u, false));
+        emitStatus();
       }
     };
   }
@@ -713,9 +958,20 @@
   const ParyNet = {
     version: 1,
     connect,
-    connectMap,
+    connectFriends,
     validMapCircle,
-    MAP_TOPIC_PREFIX,
+    validFriendCircle,
+    validFriendFingerprint,
+    validFriendDeviceId,
+    validFriendMsgId,
+    validFriendPublicKey,
+    publicKeyFingerprint,
+    generateFriendIdentity,
+    deriveFriendKey,
+    encryptJsonFor,
+    decryptJsonFrom,
+    FRIENDS_TOPIC_PREFIX,
+    LEGACY_MAP_TOPIC_PREFIX,
     MqttConnection,
     distanceMeters,
     normalizeGeo,
