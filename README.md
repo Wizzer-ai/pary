@@ -127,7 +127,7 @@ APK — это WebView-оболочка над опубликованным са
 
 Обе сборки подписываются одним ключом (`pary.p12`); `applicationId` — постоянный идентификатор пакета проекта; `versionCode` — номер запуска workflow. Workflow `android.yml` кладёт `pary-play.aab` в артефакт `pary-apk` и в релиз `apk-latest`. Для загрузки в Play Console нужен именно `pary-play.aab` (Play требует Android App Bundle для новых приложений). При первой загрузке включите Play App Signing (ключ из `pary.p12` станет ключом загрузки).
 
-Политика конфиденциальности для Play: `https://is.gd/pary25privacy` (страница `privacy.html` на сайте, добавлена в офлайн-кэш и в копирование на Pages в `pages.yml`). Чек-лист публикации, ответы для Data Safety и описание для магазина — в `docs/play/`.
+Политика конфиденциальности для Play: `https://is.gd/pary25privacy` (страница `privacy.html` на сайте, добавлена в офлайн-кэш и в копирование на Pages в `pages.yml`). Чек-лист публикации, ответы для Data Safety, описание и готовая feature graphic 1024×500 — в `docs/play/`.
 
 Что важно знать до загрузки:
 
