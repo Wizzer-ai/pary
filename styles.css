@@ -752,6 +752,8 @@ dialog.sheet-wide { width: min(96vw, 640px); }
 }
 .register-head h2 { font-size: 21px; letter-spacing: -0.02em; }
 .register-sheet .sheet-actions .btn { width: 100%; }
+.register-privacy { margin: 2px 0 0; line-height: 1.4; }
+.register-privacy a { color: var(--primary); font-weight: 600; }
 /* Геолокация в разделе «Карта» и мастер Samsung */
 .geo-gate-sheet { width: min(94vw, 440px); }
 .geo-gate-head {

@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-29.38';
+  const WEB_BUILD = '2026-12-30.39';
   // Короткие публичные адреса (редирект на сайт): без длинных ссылок в шаринге и интерфейсе.
   const SHORT_SITE_URL = 'https://is.gd/pary25';
   const SHORT_APK_URL = 'https://is.gd/pary25apk';
@@ -695,15 +695,16 @@
     const kind = setup && setup.kind ? setup.kind : 'web-permission';
     const nativeStatus = geoUiNativeStatus();
     const nativeGeo = !!nativeStatus;
-    const samsung = nativeGeo && isSamsungStatus(nativeStatus);
+    const play = nativeGeo && nativeStatus.play === true;
+    const samsung = nativeGeo && !play && isSamsungStatus(nativeStatus);
     let permText = 'не запрашивалась';
     if (state === 'granted') permText = 'разрешена ✅';
     else if (state === 'denied') permText = 'запрещена ❌';
     else if (state === 'prompt') permText = 'не разрешена';
     if (!supported) permText = 'не поддерживается';
-    const zoneText = geoConfigured()
+    const zoneText = play ? '' : (geoConfigured()
       ? ` Радиус: ${geoConfig.radius} м.`
-      : ' Координаты университета не заданы.';
+      : ' Координаты университета не заданы.');
     statusEl.textContent = `Геолокация: ${permText}.${zoneText}`;
     const shareNote = geoShare ? ' Точка на карте.' : ' Передача точки выключена.';
     if (lastPos) {
@@ -711,14 +712,16 @@
       const distText = d === null ? '' : `Вы примерно в ${d >= 1000 ? (d / 1000).toFixed(1).replace('.', ',') + ' км' : d + ' м'} от университета — `;
       const inside = d !== null && d <= geoConfig.radius;
       const ageMin = Math.max(0, Math.round((Date.now() - lastPos.at) / 60000));
-      const placeText = geoConfigured()
+      const placeText = !play && geoConfigured()
         ? (inside ? 'напоминания разрешены. ' : 'напоминания — в радиусе. ')
         : '';
       infoEl.textContent = `${distText}${placeText}Точка ${ageMin ? ageMin + ' мин назад' : 'только что'}.${shareNote}`;
     } else if (geoLastError && state !== 'denied') {
       infoEl.textContent = `Местоположение не определено (${geoLastError.text}). Включите геолокацию и нажмите «Проверить, где я».`;
     } else {
-      infoEl.textContent = 'Геолокация нужна для напоминаний рядом с университетом и карты.';
+      infoEl.textContent = play
+        ? 'Геолокация нужна для карты друзей.'
+        : 'Геолокация нужна для напоминаний рядом с университетом и карты.';
     }
 
     if (stepsEl) stepsEl.hidden = !samsung;
@@ -729,7 +732,10 @@
       if (samsung) {
         hint = '';
       } else if (nativeGeo) {
-        if (kind === 'native-location') hint = 'Выберите «При использовании», затем «Разрешить всегда» — уведомление о прибытии будет работать, даже когда приложение закрыто.';
+        if (play) {
+          if (kind === 'native-location') hint = 'Выберите «При использовании» — координаты нужны для карты друзей.';
+          else if (kind === 'native-gps-off') hint = 'Включите геолокацию в настройках телефона и вернитесь в приложение.';
+        } else if (kind === 'native-location') hint = 'Выберите «При использовании», затем «Разрешить всегда» — уведомление о прибытии будет работать, даже когда приложение закрыто.';
         else if (kind === 'native-background') hint = 'В настройках разрешений выберите «Разрешить всегда».';
         else if (kind === 'native-gps-off') hint = 'Включите геолокацию в настройках телефона и вернитесь в приложение.';
       } else if (kind === 'web-unsupported') {
@@ -991,12 +997,22 @@
       return st && typeof st === 'object' ? st : null;
     } catch (e) { return null; }
   }
+  function nativeIsPlay() {
+    const st = geoNativeStatus();
+    return !!(st && st.play === true);
+  }
   function geoSetupStatus() {
     const bridge = !!(window.ParyNative && typeof window.ParyNative.getStatus === 'function');
     if (bridge) {
       const st = geoNativeStatus();
       // Старые APK без полей геолокации в getStatus: работает браузерный путь WebView.
       if (st && st.location !== undefined) {
+        if (st.play === true) {
+          // Версия из Google Play: фоновая геолокация не используется, достаточно «При использовании».
+          if (st.location !== true) return { required: true, kind: 'native-location' };
+          if (st.locationOn === false) return { required: true, kind: 'native-gps-off' };
+          return { required: false, kind: 'ok' };
+        }
         if (st.location !== true) return { required: true, kind: 'native-location' };
         if (st.locationBackground === false) return { required: true, kind: 'native-background' };
         if (st.locationOn === false) return { required: true, kind: 'native-gps-off' };
@@ -1197,11 +1213,20 @@
         beforePresence: !!state.notifications.beforePresence.enabled
       },
       geo,
-      events: loadEvents().slice(-25)
+      // Журнал в общей сети: текст запросов к ИИ и имена прикреплённых файлов
+      // не публикуем — они уходят только в Gemini по действию пользователя.
+      events: loadEvents().slice(-25).map((e) => {
+        if (!e || typeof e !== 'object') return e;
+        if (e.type === 'ai_request') return Object.assign({}, e, { text: 'Запрос к ИИ-помощнику' });
+        if (e.type === 'ai_apply') return Object.assign({}, e, { text: 'Применил ответ ИИ к расписанию' });
+        return e;
+      })
     };
   }
   function publishNetSnapshot() {
     if (!net) return;
+    // До регистрации (и сразу после сброса) не публикуем пустой профиль в общую сеть.
+    if (!profileComplete()) return;
     try { net.publishSnapshot(buildNetSnapshot()); } catch (e) {}
   }
   function scheduleNetPublish() {
@@ -1234,7 +1259,7 @@
       onStatus: (st) => {
         netConnected = !!(st && st.connected);
         updateNetStatusUI();
-        if (netConnected) publishNetSnapshot();
+        if (netConnected) { publishNetSnapshot(); flushWipeQueue(); }
       }
     });
     try { logEvent('app_open', 'Открыл приложение'); } catch (e) {}
@@ -1952,6 +1977,12 @@
     saveFriendStore();
     applyFriendsToNet();
     sendFriendMessage('remove', friend.circle, friend.pub, {});
+    // Стираем с брокера и его точку у нас, и нашу точку в его топике.
+    const myId = sanitizeFriendDeviceId(getDeviceId());
+    if (friendNet && myId) {
+      try { friendNet.clearLocation(friend.circle, friend.deviceId, myId); } catch (e) {}
+      try { friendNet.clearLocation(personalMapCircle(), myId, friend.deviceId); } catch (e) {}
+    }
     scheduleFriendsMapRender();
     showToast('Удалено из друзей');
     logEvent('map', 'Удалил друга');
@@ -5166,7 +5197,8 @@
     const now = Date.now();
     const start = startOfDay(new Date());
     const horizon = Math.max(1, Math.min(30, days || 14));
-    const geo = geoConfigured() ? { lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius } : null;
+    // В версии из Google Play фоновой геолокации нет: напоминания приходят по времени.
+    const geo = (!nativeIsPlay() && geoConfigured()) ? { lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius } : null;
     const push = (id, at, title, body, needsGeo) => {
       if (!Number.isFinite(at) || at <= now + 15000) return;
       const item = { id, at, title, body: String(body || '').slice(0, 1500) };
@@ -5236,7 +5268,7 @@
           geo: geoConfigured() ? { lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius } : null,
           // Геозона прибытия: Android сам проверяет её в фоне и показывает
           // уведомление «Вы прибыли к университету».
-          arrival: geoConfigured() && state.notifications && state.notifications.enabled
+          arrival: !nativeIsPlay() && geoConfigured() && state.notifications && state.notifications.enabled
             ? { enabled: true, lat: geoConfig.lat, lon: geoConfig.lon, radius: geoConfig.radius }
             : null,
           reminders: buildReminderPlan(30)
@@ -5264,14 +5296,15 @@
     if (!el) return;
     try {
       const st = JSON.parse(window.ParyNative.getStatus());
-      const samsung = isSamsungStatus(st);
+      const play = st.play === true;
+      const samsung = !play && isSamsungStatus(st);
       const parts = [
         st.notifications ? 'Уведомления: разрешены ✅' : 'Уведомления: не разрешены ❌',
         st.exact ? 'Точные будильники: разрешены ✅' : 'Точные будильники: не разрешены ❌'
       ];
       if (st.location !== undefined) {
         parts.push(st.location ? 'Геолокация: разрешена ✅' : 'Геолокация: не разрешена ❌');
-        if (st.location) {
+        if (st.location && !play) {
           parts.push(st.locationBackground === false
             ? 'Фоновая геолокация: выберите «Всегда» в разрешениях ⚠️'
             : 'Фоновая геолокация: разрешена ✅');
@@ -5287,15 +5320,17 @@
       }
       el.textContent = parts.join(' · ');
       const geoOk = st.location === undefined ? true
-        : (st.location === true && st.locationBackground !== false && st.locationOn !== false);
+        : (st.location === true && (play || st.locationBackground !== false) && st.locationOn !== false);
       const samsungOk = !samsung || (samsungBatteryOk(st) && samsungNeverSleepAck());
       el.className = 'muted small' + (st.notifications && st.exact && geoOk && samsungOk ? '' : ' native-warn');
 
       const hint = $('nativeHintText');
       if (hint) {
-        hint.textContent = samsung
-          ? 'Samsung: фон и геолокация настраиваются в разделе «Карта».'
-          : 'На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.';
+        hint.textContent = play
+          ? 'Версия из Google Play: обновления приходят через Google Play.'
+          : samsung
+            ? 'Samsung: фон и геолокация настраиваются в разделе «Карта».'
+            : 'На Xiaomi/Redmi включите автозапуск и снимите ограничения батареи.';
       }
       const autoBtn = $('nativeAutostartBtn');
       if (autoBtn) autoBtn.hidden = samsung;
@@ -5346,6 +5381,7 @@
   }
 
   function appUpdateAvailable() {
+    if (nativeIsPlay()) return false;
     if (!window.ParyNative || !appUpdateInfo || !(Number(appUpdateInfo.versionCode) > 0)) return false;
     const nv = nativeAppVersion();
     if (!nv) return false;
@@ -5482,6 +5518,8 @@
     try { localStorage.setItem(UPDATE_REQUEST_SEEN_KEY, JSON.stringify(ids.slice(-20))); } catch (e) {}
   }
   function applyAppUpdateFromNet(msg) {
+    // В версии из Google Play обновления приходят только через Google Play.
+    if (nativeIsPlay()) return false;
     const req = normalizeIncomingAppUpdate(msg);
     if (!req || !req.id) return false;
     const now = Date.now();
@@ -5555,7 +5593,7 @@
   }
 
   function loadAppUpdateInfo(force) {
-    if (!window.ParyNative) return Promise.resolve(null);
+    if (!window.ParyNative || nativeIsPlay()) return Promise.resolve(null);
     const now = Date.now();
     if (!force && appUpdateCheckedAt && now - appUpdateCheckedAt < 10 * 60 * 1000) {
       renderAppUpdate();
@@ -5939,19 +5977,158 @@
   const registerForm = $('registerForm');
   if (registerForm) registerForm.addEventListener('submit', submitRegistration);
 
+  // ---------------- Очистка данных в общей сети при сбросе ----------------
+  // Сброс удаляет и данные, которые уже ушли на брокеров: пустые retained-сообщения
+  // стирают снимок устройства в общей комнате, приглашение друга, снимки координат
+  // и заявки; друзьям уходят зашифрованные сообщения remove. Если сети нет, очередь
+  // pary.wipe.v1 отправится при следующем подключении (в том числе после перезапуска).
+  const WIPE_KEY = 'pary.wipe.v1';
+  const BROKER_FRIEND_PREFIX = 'pary/v1/friends/invite/';
+  const WIPE_TOPIC_RE = /^pary\/v1\/friends\/invite\/[A-Za-z0-9_\/-]+$/;
+  function emptyWipeQueue() { return { snapshots: [], topics: [], messages: [] }; }
+  function loadWipeQueue() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(WIPE_KEY) || 'null');
+      if (!raw || typeof raw !== 'object') return emptyWipeQueue();
+      const list = (v, re) => (Array.isArray(v) ? v : []).filter((x) => typeof x === 'string' && re.test(x)).slice(0, 300);
+      return {
+        snapshots: list(raw.snapshots, /^[A-Za-z0-9_-]{4,64}$/),
+        topics: list(raw.topics, WIPE_TOPIC_RE),
+        messages: (Array.isArray(raw.messages) ? raw.messages : [])
+          .filter((m) => m && typeof m.topic === 'string' && WIPE_TOPIC_RE.test(m.topic) && typeof m.payload === 'string' && m.payload.length <= 65536)
+          .slice(0, 300)
+      };
+    } catch (e) { return emptyWipeQueue(); }
+  }
+  function saveWipeQueue(q) {
+    try {
+      if (!q.snapshots.length && !q.topics.length && !q.messages.length) localStorage.removeItem(WIPE_KEY);
+      else localStorage.setItem(WIPE_KEY, JSON.stringify(q));
+    } catch (e) {}
+  }
+  function flushWipeQueue() {
+    if (!window.ParyNet || !net || typeof net.publishRaw !== 'function') return;
+    const q = loadWipeQueue();
+    if (!q.snapshots.length && !q.topics.length && !q.messages.length) return;
+    const base = 'pary/v1/' + netRoom() + '/peers/';
+    let sent = 0, failed = 0;
+    const send = (topic, payload) => {
+      let ok = false;
+      try { ok = net.publishRaw(topic, payload, true) === true; } catch (e) { ok = false; }
+      if (ok) sent++; else failed++;
+    };
+    q.snapshots.forEach((id) => send(base + id, ''));
+    q.topics.forEach((topic) => send(topic, ''));
+    q.messages.forEach((m) => send(m.topic, m.payload));
+    // Связи нет — очередь остаётся до следующего подключения. Если хотя бы один
+    // брокер принял сообщения, остальные получат их из очереди своих соединений.
+    if (sent > 0) saveWipeQueue(emptyWipeQueue());
+  }
+  function queueBrokerWipe() {
+    const q = loadWipeQueue();
+    const deviceId = getDeviceId();
+    const myId = sanitizeFriendDeviceId(deviceId);
+    const addTopic = (t) => { if (t && WIPE_TOPIC_RE.test(t) && !q.topics.includes(t)) q.topics.push(t); };
+    if (myId && !q.snapshots.includes(myId)) q.snapshots.push(myId);
+    const identity = friendIdentity;
+    const circle = sanitizeMapCircle(personalMapCircle());
+    const friends = Object.keys(friendStore.friends).map((id) => friendStore.friends[id]).filter(Boolean);
+    if (circle) addTopic(BROKER_FRIEND_PREFIX + circle);
+    if (circle && myId) {
+      Object.keys(friendStore.incoming).forEach((id) => {
+        const inc = friendStore.incoming[id];
+        if (inc && FRIEND_MSG_RE.test(String(inc.msgId || ''))) addTopic(BROKER_FRIEND_PREFIX + circle + '/inbox/' + inc.msgId);
+      });
+      friends.forEach((f) => addTopic(BROKER_FRIEND_PREFIX + circle + '/loc/' + myId + '/' + f.deviceId));
+      // Координаты друзей в их топиках для нас тоже стираем.
+      friends.forEach((f) => {
+        const oc = sanitizeMapCircle(f.circle);
+        if (oc && /^[A-Za-z0-9_-]{4,64}$/.test(String(f.deviceId || ''))) {
+          addTopic(BROKER_FRIEND_PREFIX + oc + '/loc/' + f.deviceId + '/' + myId);
+        }
+      });
+    }
+    Object.keys(friendStore.outgoing).forEach((c) => {
+      const out = friendStore.outgoing[c];
+      if (out && FRIEND_MSG_RE.test(String(out.msgId || ''))) addTopic(BROKER_FRIEND_PREFIX + c + '/inbox/' + out.msgId);
+    });
+    saveWipeQueue(q);
+    flushWipeQueue();
+    // Зашифрованные «remove» друзьям: получатель удалит нас и очистит наши
+    // координаты в своём топике. Шифруем сразу, пока личный ключ ещё на устройстве.
+    if (!identity || !circle || !myId || !window.ParyNet || typeof window.ParyNet.encryptJsonFor !== 'function') return;
+    // Последовательно, чтобы параллельные обработчики не перезаписывали очередь.
+    friends.reduce((chain, f) => chain.then(() => {
+      const msgId = randomFriendMsgId('rm');
+      const payload = {
+        v: 1, kind: 'remove', deviceId: myId, circle: circle,
+        pub: identity.publicJwk, name: profileNameValue(), group: profileGroupValue(), ts: Date.now()
+      };
+      return window.ParyNet.encryptJsonFor(identity.privateJwk, f.pub, payload).then((enc) => {
+        if (!enc) return;
+        const env = { v: 1, pub: identity.publicJwk, ts: Date.now(), enc };
+        const q2 = loadWipeQueue();
+        q2.messages.push({ topic: BROKER_FRIEND_PREFIX + f.circle + '/inbox/' + msgId, payload: JSON.stringify(env) });
+        saveWipeQueue(q2);
+        flushWipeQueue();
+      });
+    }).catch(() => {}), Promise.resolve());
+  }
+
   // ---------------- Сброс ----------------
   $('resetAllBtn').addEventListener('click', () => {
-    if (!confirm('Сбросить все данные? Будут удалены расписания, долги, преподаватели и настройки на этом устройстве.')) return;
+    if (!confirm('Сбросить все данные? Будут удалены расписания, долги, преподаватели, настройки, профиль и друзья; данные в общей сети и на карте друзей также будут очищены.')) return;
     if (!confirm('Точно сбросить? Это действие нельзя отменить.')) return;
+    // 1) Очистка данных на брокерах и «remove» друзьям (пока ключ, круг и друзья ещё здесь).
+    queueBrokerWipe();
+    // 2) Закрываем сеть друзей и забываем личность, круг, друзей и устройства.
+    try { if (friendNet && typeof friendNet.stop === 'function') friendNet.stop(); } catch (e) {}
+    friendNet = null;
+    friendNetConnected = false;
+    friendNetReadyPromise = null;
+    clearPendingFriendAdd();
+    legacyCleanupDone = false;
+    friendIdentity = null;
+    friendIdentityPromise = null;
+    friendStore = emptyFriendStore();
+    mapPeers.clear();
+    personalMapCircleMem = '';
+    try {
+      const drop = [];
+      const len = Number(localStorage.length) || 0;
+      for (let i = 0; i < len; i++) {
+        const k = typeof localStorage.key === 'function' ? localStorage.key(i) : '';
+        if (k && k.indexOf('pary.') === 0 && k !== WIPE_KEY) drop.push(k);
+      }
+      drop.forEach((k) => localStorage.removeItem(k));
+      // Запасной список на случай хранилища без перечисления ключей.
+      [STORAGE_KEY, FIRED_KEY, EVENTS_KEY, POS_KEY, ARRIVAL_KEY, SHARE_KEY, NEWS_KEY, GEO_KEY,
+        SAMSUNG_SETUP_KEY, SAMSUNG_NEVER_SLEEP_KEY, UPDATE_SKIP_KEY, UPDATE_REQUEST_SEEN_KEY,
+        AI_STORAGE_KEY, AI_USAGE_KEY, AI_SHARED_KEY, AI_KEYSTATE_KEY, DEVICE_KEY, MAP_CIRCLE_KEY,
+        MAP_JOINED_KEY, FRIEND_ID_KEY, FRIENDS_KEY].forEach((k) => { try { localStorage.removeItem(k); } catch (e) {} });
+    } catch (e) {}
+    // 3) Состояние и переменные в памяти.
     state = defaultState();
-    try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(FIRED_KEY); localStorage.removeItem(EVENTS_KEY); } catch (e) {}
-    saveState();
+    lastPos = null;
+    geoShare = true;
+    geoLastError = null;
+    geoPermState = 'unknown';
+    geoSessionFix = false;
+    appUpdateInfo = null;
+    appUpdateAdminRequest = false;
     selectedDay = dayIndex(new Date());
+    const mapShareToggle = $('mapShareToggle');
+    if (mapShareToggle) mapShareToggle.checked = true;
+    saveState();
     closeDialog($('settingsDialog'));
     renderAll();
+    updateGeoUI();
+    updateNativeStatus();
     logEvent('reset', 'Сбросил все данные на устройстве');
     showToast('Все данные сброшены');
     maybeShowRegistration(true);
+    // Новая личность и новый круг друзей — ссылка из «Карты» станет новой.
+    setupMapNet();
   });
 
   // Если сегодня пар нет, при запуске открываем ближайший день с парами

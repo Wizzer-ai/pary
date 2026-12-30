@@ -9,6 +9,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
@@ -17,6 +19,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
@@ -26,7 +29,14 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import android.widget.Toast;
+
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 public class MainActivity extends Activity {
 
@@ -49,9 +59,14 @@ public class MainActivity extends Activity {
         NotificationHelper.ensureChannel(this);
 
         webView = new WebView(this);
-        setContentView(webView, new ViewGroup.LayoutParams(
+        FrameLayout root = new FrameLayout(this);
+        root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT));
+        if (BuildConfig.PLAY_BUILD) applyPlayWindow(root);
 
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -239,6 +254,37 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /**
+     * Сборка для Google Play: targetSdk 36, поэтому Android 15+ принудительно
+     * включает режим «от края до края». Сами отступаем контент от системных
+     * панелей и клавиатуры, чтобы масштаб 100% и раскладка не менялись.
+     */
+    private void applyPlayWindow(FrameLayout root) {
+        boolean night = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int bg = Color.parseColor(night ? "#0e1118" : "#f3f5fb");
+        root.setBackgroundColor(bg);
+        Window window = getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, root);
+        controller.setAppearanceLightStatusBars(!night);
+        controller.setAppearanceLightNavigationBars(!night);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+            Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars()
+                    | WindowInsetsCompat.Type.displayCutout());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(root);
+    }
+
     private boolean hasLocationPermission() {
         if (Build.VERSION.SDK_INT < 23) return true;
         return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -246,6 +292,8 @@ public class MainActivity extends Activity {
     }
 
     private boolean hasBackgroundLocationPermission() {
+        // В сборке для Google Play фоновой геолокации нет.
+        if (BuildConfig.PLAY_BUILD) return false;
         if (Build.VERSION.SDK_INT < 29) return hasLocationPermission();
         return hasLocationPermission()
                 && checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED;
@@ -288,6 +336,12 @@ public class MainActivity extends Activity {
     }
 
     private void requestBackgroundLocationFlow(boolean fromUser) {
+        // В версии из Google Play запрашивается только геолокация «При использовании».
+        if (BuildConfig.PLAY_BUILD) {
+            if (fromUser) Toast.makeText(this, "Геолокация уже разрешена", Toast.LENGTH_SHORT).show();
+            updateJsStatus();
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 29 && hasLocationPermission() && !hasBackgroundLocationPermission()) {
             if (Build.VERSION.SDK_INT == 29) {
                 // Android 10: системный диалог позволяет сразу выбрать «Разрешить всегда».
@@ -369,6 +423,10 @@ public class MainActivity extends Activity {
      * приложения («Разрешения → Местоположение → Разрешить всегда»).
      */
     private void openBackgroundLocationSettings() {
+        if (BuildConfig.PLAY_BUILD) {
+            openAppSettings();
+            return;
+        }
         if (Build.VERSION.SDK_INT == 29 && hasLocationPermission() && !hasBackgroundLocationPermission()) {
             requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BACKGROUND_LOCATION);
             return;
@@ -430,8 +488,9 @@ public class MainActivity extends Activity {
     }
 
     private void openBatterySettings() {
-        // Прямой системный запрос «Разрешить работу в фоне?» для нашего приложения.
-        if (Build.VERSION.SDK_INT >= 23) {
+        // Прямой системный запрос «Разрешить работу в фоне?» (нет в сборке для Google Play:
+        // там открывается только общий список оптимизации батареи).
+        if (!BuildConfig.PLAY_BUILD && Build.VERSION.SDK_INT >= 23) {
             try {
                 Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                 intent.setData(Uri.parse("package:" + getPackageName()));
@@ -485,7 +544,8 @@ public class MainActivity extends Activity {
         // После возврата из настроек проверяем, не выдал ли пользователь фоновую геолокацию.
         ArrivalScheduler.refresh(this);
         // Пользователь вернулся из настроек «Установка неизвестных приложений» — продолжаем обновление.
-        if (pendingUpdateUrl != null && AppUpdater.canInstall(this)) {
+        // В сборке для Google Play обновления приходят только через Google Play.
+        if (!BuildConfig.PLAY_BUILD && pendingUpdateUrl != null && AppUpdater.canInstall(this)) {
             String url = pendingUpdateUrl;
             pendingUpdateUrl = null;
             AppUpdater.downloadAndInstall(this, url, this::runOnUiThread);
@@ -494,6 +554,7 @@ public class MainActivity extends Activity {
     }
 
     private void startAppUpdate(String url) {
+        if (BuildConfig.PLAY_BUILD) return;
         final String target = AppUpdater.safeUrl(url);
         if (!AppUpdater.canInstall(this)) {
             pendingUpdateUrl = target;
@@ -650,6 +711,7 @@ public class MainActivity extends Activity {
                     + ",\"batteryUnrestricted\":" + batteryUnrestricted
                     + ",\"backgroundRestricted\":" + backgroundRestricted
                     + ",\"neverSleepingSupported\":" + canOpenSamsungNeverSleeping()
+                    + ",\"play\":" + BuildConfig.PLAY_BUILD
                     + ",\"backgroundPermissionLabel\":" + jsonString(backgroundPermissionLabel) + "}";
         }
 
@@ -720,7 +782,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void installUpdate(String url) {
-            // Скачивает свежий APK из релиза и открывает системный установщик (поверх старой версии).
+            // Скачивает свежий APK и открывает системный установщик (только сборка с сайта;
+            // в версии для Google Play метод ничего не делает — обновления идут через Play).
+            if (BuildConfig.PLAY_BUILD) return;
             runOnUiThread(() -> startAppUpdate(url));
         }
     }

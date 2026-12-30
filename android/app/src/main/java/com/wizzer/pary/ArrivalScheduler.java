@@ -98,8 +98,11 @@ public final class ArrivalScheduler {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
         if (am == null) return;
         PendingIntent pi = pendingIntent(ctx);
-        if (!hasLocationPermission(ctx) || currentConfig(ctx) == null) {
+        // В сборке для Google Play фоновая геолокация не используется: отменяем
+        // проверки геозоны (напоминания по времени продолжает ReminderScheduler).
+        if (BuildConfig.PLAY_BUILD || !hasLocationPermission(ctx) || currentConfig(ctx) == null) {
             try { am.cancel(pi); } catch (Exception ignored) {}
+            if (BuildConfig.PLAY_BUILD) { try { pi.cancel(); } catch (Exception ignored) {} }
             return;
         }
         long at = System.currentTimeMillis() + CHECK_INTERVAL_MS;
@@ -123,6 +126,10 @@ public final class ArrivalScheduler {
      * не удалось: состояние не меняем, просто планируем следующую проверку.
      */
     public static synchronized void handleResult(Context ctx, boolean inside, float distance, double radius) {
+        if (BuildConfig.PLAY_BUILD) {
+            refresh(ctx);
+            return;
+        }
         if (distance < 0f) {
             refresh(ctx);
             return;

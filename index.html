@@ -14,7 +14,7 @@
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css?v=38">
+  <link rel="stylesheet" href="styles.css?v=39">
 </head>
 <body>
   <div class="app" id="app">
@@ -571,6 +571,7 @@
           <span>Группа</span>
           <input type="text" id="regGroupInput" maxlength="60" placeholder="4 курс ГД · группа 1-25" autocomplete="off" required>
         </label>
+        <p class="muted small register-privacy">ФИО, группа и расписание видны в общей сети и старосте. <a href="https://is.gd/pary25privacy" target="_blank" rel="noopener">Политика конфиденциальности</a></p>
         <p class="form-error" id="regError" hidden></p>
       </div>
       <div class="sheet-actions">
@@ -740,7 +741,7 @@
       <div class="settings-panel" id="settingsPanelProfile" role="tabpanel" aria-labelledby="settingsTabProfile" data-settings-panel="profile" hidden>
         <section class="settings-section" id="profileSection">
           <h3>Профиль и общая сеть</h3>
-          <p class="muted small">Имя и группа используются в общей сети. Долги, телефоны и заметки не передаются.</p>
+          <p class="muted small">Имя, группа и расписание используются в общей сети. Полные списки долгов, телефоны и заметки не передаются.</p>
           <label class="field">
             <span>ФИО</span>
             <input type="text" id="profileNameInput" maxlength="60" placeholder="Иванов Иван Иванович" autocomplete="name">
@@ -831,6 +832,7 @@
             <button type="button" class="btn btn-ghost" id="settingsImportBtn">📥 Импорт JSON</button>
           </div>
           <a class="btn btn-ghost btn-block" href="https://is.gd/pary25admin" target="_blank" rel="noopener">🛠️ Админ-панель (для старосты)</a>
+          <a class="btn btn-ghost btn-block" href="https://is.gd/pary25privacy" target="_blank" rel="noopener">🔒 Политика конфиденциальности</a>
           <button type="button" class="btn btn-outline btn-block" id="installBtn" hidden>📲 Установить на главный экран</button>
           <button type="button" class="btn btn-danger-ghost btn-block" id="resetAllBtn">Сбросить все данные</button>
         </section>
@@ -842,12 +844,12 @@
   <input type="file" id="jsonFileInput" accept="application/json,.json" hidden>
   <input type="file" id="aiFileInput" accept="image/*,application/pdf,.json,.txt,.csv,.md" hidden>
 
-  <script src="vendor/qrcode.js?v=38" defer></script>
-  <script src="preset.js?v=38" defer></script>
-  <script src="ai-config.js?v=38" defer></script>
-  <script src="admin-config.js?v=38" defer></script>
-  <script src="net.js?v=38" defer></script>
-  <script src="vendor/leaflet/leaflet.js?v=38" defer></script>
-  <script src="app.js?v=38" defer></script>
+  <script src="vendor/qrcode.js?v=39" defer></script>
+  <script src="preset.js?v=39" defer></script>
+  <script src="ai-config.js?v=39" defer></script>
+  <script src="admin-config.js?v=39" defer></script>
+  <script src="net.js?v=39" defer></script>
+  <script src="vendor/leaflet/leaflet.js?v=39" defer></script>
+  <script src="app.js?v=39" defer></script>
 </body>
 </html>

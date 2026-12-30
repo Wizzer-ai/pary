@@ -58,7 +58,7 @@ jobs:
           PARY_ADMIN_PIN_HASH: ${{ secrets.PARY_ADMIN_PIN_HASH }}
         run: |
           mkdir -p _site
-          cp index.html styles.css app.js preset.js sw.js manifest.webmanifest .nojekyll README.md _site/
+          cp index.html privacy.html styles.css app.js preset.js sw.js manifest.webmanifest .nojekyll README.md _site/
           cp net.js ai-config.js admin-config.js admin.html admin.js admin.css _site/
           cp -r vendor icons apk _site/
           python3 - <<'PY'

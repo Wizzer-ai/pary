@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Сборка для Google Play.
+     Убираем разрешения, которые Play считает ограниченными и которые не нужны
+     для основной функциональности версии из Google Play:
+       • REQUEST_INSTALL_PACKAGES — самообновление APK запрещено политикой Play;
+       • ACCESS_BACKGROUND_LOCATION — фоновая геолокация требует отдельного
+         одобрения Play; в версии из Google Play напоминания приходят по времени,
+         а геолокация работает только при открытом приложении;
+       • REQUEST_IGNORE_BATTERY_OPTIMIZATIONS — запрос исключения из оптимизации
+         батареи разрешён Play только приложениям с соответствующей основной функцией.
+     predictive back отключён: навигация «Назад» в WebView обрабатывается как раньше. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
+
+    <application
+        android:enableOnBackInvokedCallback="false"
+        tools:targetApi="33" />
+</manifest>

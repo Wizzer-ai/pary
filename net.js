@@ -481,7 +481,7 @@
 
     if (!room || !brokers.length) {
       handlers.onStatus({ connected: false, connectedBrokers: [], total: 0, disabled: true });
-      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, publishNews() {}, publishUpdate() {}, ping() {}, stop() {}, isConnected: () => false, room, base };
+      return { publishSnapshot() {}, publishConfig() {}, publishAiKey() {}, publishNews() {}, publishUpdate() {}, ping() {}, publishRaw() { return false; }, stop() {}, isConnected: () => false, room, base };
     }
 
     brokers.forEach((url, idx) => {
@@ -569,6 +569,21 @@
         if (stopped) return;
         const msg = { nonce: clientId + ':' + Date.now().toString(36), from: clientId, ts: Date.now() };
         conns.forEach((c) => c.publish(topicPing, msg, false));
+      },
+      // Произвольная retained-публикация для очистки данных при сбросе: пустой
+      // payload удаляет retained-сообщение на брокере. Возвращает true, если хотя бы
+      // один брокер принял публикацию сразу; иначе сообщение ждёт подключения
+      // в очереди соединения, а вызывающий код сохраняет запись до следующего запуска.
+      publishRaw(topic, payload, retain) {
+        if (stopped) return false;
+        if (typeof topic !== 'string' || !/^pary\/v1\/[A-Za-z0-9_\/-]+$/.test(topic)) return false;
+        const body = typeof payload === 'string' ? payload : JSON.stringify(payload);
+        if (body.length > 65536) return false;
+        let accepted = false;
+        conns.forEach((c) => {
+          try { if (c.publish(topic, body, retain !== false)) accepted = true; } catch (e) {}
+        });
+        return accepted;
       },
       stop() {
         stopped = true;
@@ -923,6 +938,17 @@
         const id = validFriendMsgId(msgId);
         if (!c || !id || stopped || !enabled) return false;
         conns.forEach((conn) => conn.publish(topicInboxMsg(c, id), '', true));
+        return true;
+      },
+      // Очистка retained-точки в топике `loc/<circle>/<ownerId>/<friendId>`:
+      // используется при удалении друга, чтобы стереть с брокера и его координаты у нас,
+      // и наши координаты у него (вызывается для обоих направлений).
+      clearLocation(circle, ownerId, friendId) {
+        const c = validFriendCircle(circle);
+        const o = validFriendDeviceId(ownerId);
+        const f = validFriendDeviceId(friendId);
+        if (!c || !o || !f || stopped || !enabled) return false;
+        conns.forEach((conn) => conn.publish(FRIENDS_TOPIC_PREFIX + 'invite/' + c + '/loc/' + o + '/' + f, '', true));
         return true;
       },
       publishLegacyClear(circle, deviceId) {

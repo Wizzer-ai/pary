@@ -31,7 +31,7 @@ jobs:
           if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$SDK/tools/bin/sdkmanager"; fi
           echo "sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" --install "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
           echo "sdk.dir=$SDK" > android/local.properties
 
       - name: Decode signing key
@@ -43,16 +43,21 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
 
-      - name: Build APK
+      - name: Build APK and AAB
         env:
           PARY_STORE_PASSWORD: ${{ secrets.PARY_STORE_PASSWORD }}
           PARY_KEY_PASSWORD: ${{ secrets.PARY_KEY_PASSWORD }}
-        run: gradle -p android assembleRelease --no-daemon --stacktrace
+        run: gradle -p android assembleSideloadRelease bundlePlayRelease --no-daemon --stacktrace
 
-      - name: Prepare APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk pary.apk
+      - name: Prepare APK and AAB
+        run: |
+          cp android/app/build/outputs/apk/sideload/release/app-sideload-release.apk pary.apk
+          # AAB для загрузки в Google Play Console (вариант play: targetSdk 36,
+          # без установки APK, фоновой геолокации и запроса батарейных исключений).
+          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab pary-play.aab
+          ls -l pary.apk pary-play.aab
 
       - name: Publish APK mirror
         env:
@@ -101,6 +106,7 @@ jobs:
           name: pary-apk
           path: |
             pary.apk
+            pary-play.aab
             apk/version.json
 
       - name: Publish release
@@ -108,10 +114,11 @@ jobs:
         with:
           tag_name: apk-latest
           name: "Пары — APK"
-          body: "Приложение «Пары»: фоновые уведомления, геозона прибытия, рассылки. В приложении есть кнопка «Обновить» — новый APK ставится поверх старой версии, данные сохраняются."
+          body: "Приложение «Пары»: фоновые уведомления, геозона прибытия, рассылки. В приложении есть кнопка «Обновить» — новый APK ставится поверх старой версии, данные сохраняются.\n\nФайл pary-play.aab — та же версия для загрузки в Google Play Console (без самообновления APK и фоновой геолокации)."
           files: |
             pary.apk
             apk/version.json
+            pary-play.aab
           prerelease: true
           make_latest: false
 
