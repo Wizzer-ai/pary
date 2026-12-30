@@ -4335,7 +4335,13 @@
     const box = $('aiChat');
     if (!box) return;
     const cls = role === 'user' ? 'ai-msg user' : role === 'error' ? 'ai-msg error' : 'ai-msg bot';
-    box.innerHTML += `<div class="${cls}">${esc(text).replace(/\n/g, '<br>')}</div>`;
+    const body = `<div class="ai-msg-text">${esc(text).replace(/\n/g, '<br>')}</div>`;
+    // На ответы ИИ — кнопка жалобы (требование Google Play к приложениям с ИИ):
+    // жалоба попадает в журнал действий и видна в админ-панели.
+    const report = role === 'bot'
+      ? '<button type="button" class="ai-report-btn" data-ai-report="1">⚠️ Пожаловаться на ответ</button>'
+      : '';
+    box.innerHTML += `<div class="${cls}">${body}${report}</div>`;
     box.scrollTop = box.scrollHeight || 0;
   }
   function setAiBusy(busy) {
@@ -5945,7 +5951,18 @@
     if (el) el.hidden = true;
   }
   document.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-close-dialog]');
+    const target = e.target && typeof e.target.closest === 'function' ? e.target : null;
+    const reportBtn = target ? target.closest('[data-ai-report]') : null;
+    if (reportBtn) {
+      if (!reportBtn.disabled) {
+        reportBtn.disabled = true;
+        reportBtn.textContent = 'Жалоба отправлена';
+        logEvent('ai_report', 'Пожаловался на ответ ИИ-помощника');
+        showToast('Жалоба отправлена. Спасибо, мы проверим ответ.');
+      }
+      return;
+    }
+    const btn = target ? target.closest('[data-close-dialog]') : null;
     if (btn) {
       const dlg = $(btn.dataset.closeDialog);
       closeDialog(dlg);
