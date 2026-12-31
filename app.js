@@ -12,7 +12,7 @@
 
   // Версия веб-части: попадает в снимок устройства (админка/сеть) и в настройки,
   // чтобы было видно, какая именно версия интерфейса загружена на устройстве.
-  const WEB_BUILD = '2026-12-30.39';
+  const WEB_BUILD = '2026-12-30.40';
   // Короткие публичные адреса (редирект на сайт): без длинных ссылок в шаринге и интерфейсе.
   const SHORT_SITE_URL = 'https://is.gd/pary25';
   const SHORT_APK_URL = 'https://is.gd/pary25apk';
@@ -23,6 +23,24 @@
 
   // ---------------- Утилиты ----------------
   const $ = (id) => document.getElementById(id);
+  // Кэш последней записанной разметки: повторные renderAll/таймеры не пересобирают
+  // DOM (и не сбрасывают фокус/анимации), если данные не изменились.
+  const htmlCache = new WeakMap();
+  function setHtml(el, html) {
+    if (!el) return false;
+    const next = String(html);
+    if (htmlCache.get(el) === next) return false;
+    htmlCache.set(el, next);
+    el.innerHTML = next;
+    return true;
+  }
+  function setText(el, text) {
+    if (!el) return false;
+    const next = String(text);
+    if (el.textContent === next) return false;
+    el.textContent = next;
+    return true;
+  }
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const pad2 = (n) => String(n).padStart(2, '0');
   const clampInt = (v, min, max, fallback) => {
@@ -1399,11 +1417,11 @@
     const st = loadNewsStore();
     const items = st.items.filter(newsTargetsUser);
     if (!items.length) {
-      box.innerHTML = '<div class="empty"><div class="empty-emoji">📰</div><h3>Пока нет новостей</h3></div>';
+      setHtml(box, '<div class="empty"><div class="empty-emoji">📰</div><h3>Пока нет новостей</h3></div>');
       return;
     }
     const read = new Set(st.read);
-    box.innerHTML = items.map((item) => {
+    setHtml(box, items.map((item) => {
       const kind = NEWS_KINDS.includes(item.kind) ? item.kind : 'news';
       const unread = read.has(item.id) ? '' : ' is-unread';
       return '<article class="news-item' + unread + '" data-news-id="' + esc(item.id) + '">'
@@ -1414,7 +1432,7 @@
         + (item.title ? '<h3 class="news-title">' + esc(item.title) + '</h3>' : '')
         + '<p class="news-text">' + esc(item.text) + '</p>'
         + '</article>';
-    }).join('');
+    }).join(''));
   }
 
   // ---------------- Друзья и карта друзей (раздел «Карта») ----------------
@@ -1434,6 +1452,72 @@
   let friendsMapTileFailed = false;
   let friendsMapTileLoaded = false;
   let friendsMapRenderTimer = null;
+
+  // Leaflet (147 КБ JS + 15 КБ CSS) грузится лениво — только при первом открытии
+  // раздела «Карта». Это ускоряет запуск и освобождает память на остальных вкладках;
+  // файлы по-прежнему лежат локально в vendor/ и кэшируются Service Worker для офлайна.
+  const LEAFLET_JS_URL = 'vendor/leaflet/leaflet.js?v=40';
+  const LEAFLET_CSS_URL = 'vendor/leaflet/leaflet.css?v=40';
+  let leafletLoadPromise = null;
+  let leafletLoading = false;
+  let leafletFailed = false;
+  let leafletFailedAt = 0;
+
+  function leafletAvailable() {
+    return !!(typeof window !== 'undefined' && window.L && typeof window.L.map === 'function');
+  }
+  function leafletCanLoad() {
+    return typeof document !== 'undefined' && !!document.head && typeof document.createElement === 'function';
+  }
+  function loadLeaflet() {
+    if (leafletAvailable()) return Promise.resolve(true);
+    if (leafletLoadPromise) return leafletLoadPromise;
+    if (!leafletCanLoad()) return Promise.resolve(false);
+    leafletLoading = true;
+    leafletFailed = false;
+    leafletLoadPromise = new Promise((resolve) => {
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        leafletLoading = false;
+        if (!ok) {
+          leafletFailed = true;
+          leafletFailedAt = Date.now();
+          leafletLoadPromise = null;
+        }
+        resolve(ok);
+      };
+      try {
+        if (!document.querySelector('link[data-pary-leaflet]')) {
+          const link = document.createElement('link');
+          link.rel = 'stylesheet';
+          link.href = LEAFLET_CSS_URL;
+          link.setAttribute('data-pary-leaflet', '1');
+          document.head.appendChild(link);
+        }
+        const script = document.createElement('script');
+        script.src = LEAFLET_JS_URL;
+        script.async = true;
+        script.setAttribute('data-pary-leaflet', '1');
+        script.onload = () => finish(leafletAvailable());
+        script.onerror = () => finish(false);
+        document.head.appendChild(script);
+      } catch (e) {
+        finish(false);
+      }
+    });
+    return leafletLoadPromise;
+  }
+  function ensureLeafletLoaded() {
+    if (leafletAvailable() || leafletLoading || !leafletCanLoad()) return;
+    // После ошибки не долбим сеть на каждом тике: повтор через 15 секунд или по кнопке «Обновить».
+    if (leafletFailed && Date.now() - leafletFailedAt < 15000) return;
+    loadLeaflet().then((ok) => {
+      if (ok) friendsMapSig = '';
+      if (currentTab === 'map') renderFriendsMap();
+    }).catch(() => {});
+  }
 
   function friendPubValid(pub) {
     return !!(pub && typeof pub === 'object' && pub.kty === 'EC' && pub.crv === 'P-256'
@@ -2284,11 +2368,11 @@
     const box = $('friendsMapList');
     if (!box) return;
     if (!devices.length) {
-      box.innerHTML = '<div class="empty"><div class="empty-emoji">🗺️</div><h3>Пока никого на карте</h3>'
-        + '<p>Добавьте друга по ссылке и включите «Показывать моё местоположение на карте».</p></div>';
+      setHtml(box, '<div class="empty"><div class="empty-emoji">🗺️</div><h3>Пока никого на карте</h3>'
+        + '<p>Добавьте друга по ссылке и включите «Показывать моё местоположение на карте».</p></div>');
       return;
     }
-    box.innerHTML = devices.map((d) => {
+    setHtml(box, devices.map((d) => {
       const badges = [];
       if (d.isMe) badges.push('<span class="pill pill-primary">вы</span>');
       badges.push(d.online
@@ -2315,7 +2399,7 @@
         + '<p class="muted small map-person-pos">' + pos + '</p>'
         + (d.hasPoint ? '<div class="card-actions"><button type="button" class="btn btn-outline btn-sm" data-friend-focus="' + esc(d.deviceId) + '">Показать на карте</button></div>' : '')
         + '</article>';
-    }).join('');
+    }).join(''));
   }
   function friendPersonTitle(rec) {
     const name = String(rec && rec.name || '').trim() || 'Без имени';
@@ -2328,24 +2412,22 @@
       .filter(Boolean).sort((a, b) => (Number(b.receivedAt) || 0) - (Number(a.receivedAt) || 0));
     const reqCard = $('friendRequestsCard');
     if (reqCard) reqCard.hidden = !incoming.length;
-    const reqCount = $('friendRequestsCount');
-    if (reqCount) reqCount.textContent = incoming.length ? '· ' + incoming.length : '';
+    setText($('friendRequestsCount'), incoming.length ? '· ' + incoming.length : '');
     const reqBox = $('friendRequestsList');
     if (reqBox) {
-      reqBox.innerHTML = incoming.map((r) => '<article class="friend-item" data-friend-id="' + esc(r.deviceId) + '">'
+      setHtml(reqBox, incoming.map((r) => '<article class="friend-item" data-friend-id="' + esc(r.deviceId) + '">'
         + '<div class="friend-item-info">' + friendPersonTitle(r)
         + '<span class="muted small">Заявка в друзья · ' + esc(friendAgoText(r.receivedAt, ts)) + '</span></div>'
         + '<div class="friend-item-actions">'
         + '<button type="button" class="btn btn-primary btn-sm" data-friend-accept="' + esc(r.deviceId) + '">Принять</button>'
         + '<button type="button" class="btn btn-outline btn-sm" data-friend-reject="' + esc(r.deviceId) + '">Отклонить</button>'
-        + '</div></article>').join('');
+        + '</div></article>').join(''));
     }
     const mutual = Object.keys(friendStore.friends).map((id) => friendStore.friends[id])
       .filter(Boolean).sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'ru'));
     const outgoing = Object.keys(friendStore.outgoing).map((c) => friendStore.outgoing[c])
       .filter(Boolean).sort((a, b) => (Number(b.sentAt) || 0) - (Number(a.sentAt) || 0));
-    const listCount = $('friendListCount');
-    if (listCount) listCount.textContent = (mutual.length + outgoing.length) ? '· ' + (mutual.length + outgoing.length) : '';
+    setText($('friendListCount'), (mutual.length + outgoing.length) ? '· ' + (mutual.length + outgoing.length) : '');
     const listBox = $('friendList');
     if (!listBox) return;
     const items = [];
@@ -2363,14 +2445,13 @@
         + '<div class="friend-item-actions"><button type="button" class="btn btn-outline btn-sm" data-friend-cancel="' + esc(o.circle) + '">Отменить</button></div>'
         + '</article>');
     });
-    listBox.innerHTML = items.length ? items.join('') : '<p class="muted small friend-list-empty">Пока нет друзей. Отправьте свою ссылку или добавьте друга по ссылке.</p>';
+    setHtml(listBox, items.length ? items.join('') : '<p class="muted small friend-list-empty">Пока нет друзей. Отправьте свою ссылку или добавьте друга по ссылке.</p>');
   }
   function renderFriendsMap() {
     const ts = Date.now();
     const devices = friendsMapDevices(ts);
     const stats = friendsMapStats(ts, devices);
-    const countEl = $('friendsMapCount');
-    if (countEl) countEl.textContent = devices.length ? '· ' + devices.length : '';
+    setText($('friendsMapCount'), devices.length ? '· ' + devices.length : '');
     const linkEl = $('mapShareLink');
     if (linkEl) {
       const link = mapShareLink();
@@ -2382,9 +2463,17 @@
     let mapReady = !!friendsMap;
     if (visible) {
       const ready = ensureFriendsMap();
+      if (!ready && !friendsMap) ensureLeafletLoaded();
       const fb = $('friendsMapFallback');
       const box = $('friendsMap');
-      if (fb) fb.hidden = ready;
+      if (fb) {
+        const loading = !ready && leafletLoading;
+        if (typeof fb.querySelector === 'function') {
+          setText(fb.querySelector('strong'), loading ? 'Загружаем карту…' : 'Карта не загрузилась');
+          setText(fb.querySelector('span'), loading ? 'Это займёт мгновение — список друзей уже ниже.' : 'Координаты и список друзей — ниже.');
+        }
+        fb.hidden = ready;
+      }
       if (box) box.hidden = !ready;
       mapReady = ready || !!friendsMap;
     }
@@ -2418,10 +2507,12 @@
       if (!mapNetAvailable()) parts.push('Сеть для карты друзей не настроена.');
       const netConnectedNow = friendNet ? (typeof friendNet.isConnected === 'function' ? friendNet.isConnected() : friendNetConnected) : false;
       if (friendNet && !netConnectedNow) parts.push('Нет связи с сетью — пробуем снова.');
-      if (visible && !mapReady) parts.push('Карта не загрузилась — список и координаты ниже.');
+      if (visible && !mapReady) {
+        parts.push(leafletLoading ? 'Карта загружается…' : 'Карта не загрузилась — список и координаты ниже.');
+      }
       if (visible && mapReady && friendsMapTileFailed) parts.push('Подложка OpenStreetMap не загрузилась — проверьте интернет; метки и список работают.');
       if (outside) parts.push('Вне видимой области карты: ' + outside + ' — нажмите «Показать всех».');
-      status.textContent = parts.join(' ');
+      setText(status, parts.join(' '));
     }
     renderFriendsMapList(devices, ts);
   }
@@ -2564,6 +2655,8 @@
       publishMapSnapshot();
       publishFriendInvite();
       maybeRefreshGeo();
+      if (!friendsMap && !leafletLoading) { leafletFailed = false; leafletFailedAt = 0; }
+      ensureLeafletLoaded();
       renderFriendsMap();
       showToast('Карта обновлена');
     });
@@ -2580,7 +2673,8 @@
       const btn = e && e.target && typeof e.target.closest === 'function' ? e.target.closest('[data-friend-focus]') : null;
       if (btn && typeof btn.getAttribute === 'function') focusFriendsMapDevice(btn.getAttribute('data-friend-focus'));
     });
-    renderFriendsMap();
+    // Списки и карта готовятся при первом открытии раздела «Карта» (см. renderTab).
+    if (currentTab === 'map') renderFriendsMap();
   }
 
   // ---------------- UI-хелперы ----------------
@@ -2635,16 +2729,20 @@
     if (tab === 'news' && typeof markNewsRead === 'function') {
       markNewsRead();
       renderNews();
+      tabDirty.news = false;
     }
     if (tab === 'map' && typeof renderFriendsMap === 'function') {
-      renderFriendsMap();
+      // Карта и её тяжёлые списки готовятся только при первом открытии раздела.
+      renderTab('map');
       if (friendsMap && typeof friendsMap.invalidateSize === 'function') {
         try { friendsMap.invalidateSize(); } catch (e) {}
         setTimeout(() => {
-          if (!friendsMap) return;
+          if (!friendsMap || currentTab !== 'map') return;
           try { friendsMap.invalidateSize(); renderFriendsMap(); } catch (e) {}
         }, 60);
       }
+    } else if (typeof renderTab === 'function' && tabDirty[tab]) {
+      renderTab(tab);
     }
     window.scrollTo(0, 0);
   }
@@ -2655,10 +2753,14 @@
   if (newsNavBtn) newsNavBtn.addEventListener('click', () => switchTab('news'));
 
   // ---------------- Заголовок и чётность ----------------
+  let headerSig = '';
   function updateHeader() {
     const now = new Date();
+    const sig = toISODate(now) + '|' + state.parity;
+    if (sig === headerSig) return;
+    headerSig = sig;
     const text = now.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
-    $('todayLabel').textContent = cap(text);
+    setText($('todayLabel'), cap(text));
     document.querySelectorAll('.parity-btn').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.parity === state.parity);
     });
@@ -2686,9 +2788,10 @@
   // ---------------- Рендер: расписание ----------------
   function renderScheduleSelect() {
     const sel = $('scheduleSelect');
-    sel.innerHTML = state.schedules.map((s) =>
+    if (!sel) return;
+    setHtml(sel, state.schedules.map((s) =>
       `<option value="${esc(s.id)}"${s.id === state.activeScheduleId ? ' selected' : ''}>${esc(s.name)}</option>`
-    ).join('');
+    ).join(''));
   }
 
   function renderWeekdays() {
@@ -2696,26 +2799,37 @@
     const todayIdx = dayIndex(today);
     const monday = addDays(today, -todayIdx);
     const strip = $('weekdayStrip');
-    strip.innerHTML = Array.from({ length: 7 }, (_, i) => {
+    if (!strip) return;
+    const hasByDay = [0, 0, 0, 0, 0, 0, 0];
+    (activeSchedule().classes || []).forEach((c) => {
+      if (c && c.day >= 0 && c.day <= 6 && parityMatches(c)) hasByDay[c.day] = 1;
+    });
+    setHtml(strip, Array.from({ length: 7 }, (_, i) => {
       const d = addDays(monday, i);
-      const has = (activeSchedule().classes || []).some((c) => c.day === i && parityMatches(c));
       const cls = [
         'weekday-btn',
         i === selectedDay ? 'is-selected' : '',
         i === todayIdx ? 'is-today' : '',
-        has ? 'has-classes' : ''
+        hasByDay[i] ? 'has-classes' : ''
       ].filter(Boolean).join(' ');
       return `<button type="button" class="${cls}" data-day="${i}" role="tab" aria-selected="${i === selectedDay}">
         <span class="weekday-short">${DAY_SHORT[i]}</span>
         <span class="weekday-num">${d.getDate()}</span>
         <span class="weekday-dot" aria-hidden="true"></span>
       </button>`;
-    }).join('');
-    strip.querySelectorAll('.weekday-btn').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        selectedDay = Number(btn.dataset.day);
-        renderSchedule();
-      });
+    }).join(''));
+  }
+  // Один делегированный обработчик на полосу дней: не создаём 7 слушателей при каждом рендере.
+  const weekdayStripEl = $('weekdayStrip');
+  if (weekdayStripEl) {
+    weekdayStripEl.addEventListener('click', (e) => {
+      const btn = e && e.target && typeof e.target.closest === 'function' ? e.target.closest('.weekday-btn') : null;
+      if (!btn) return;
+      const day = Number(btn.dataset && btn.dataset.day);
+      if (!Number.isInteger(day) || day < 0 || day > 6) return;
+      if (selectedDay === day) return;
+      selectedDay = day;
+      renderSchedule();
     });
   }
 
@@ -2728,13 +2842,37 @@
     return { cls: '', chip: '' };
   }
 
-  function renderSchedule() {
-    renderScheduleSelect();
-    renderWeekdays();
+  let scheduleRenderSig = '';
+  function scheduleTimeSig(todayIdx, nowMin) {
+    if (selectedDay !== todayIdx) return '';
+    return classesForDay(selectedDay, true).map((c) => {
+      const st = classStatus(c, true, nowMin);
+      let extra = st.chip || '';
+      if (!st.cls && !extra) {
+        const start = timeToMin(c.start);
+        if (start != null && start > nowMin) extra = 'next:' + (start - nowMin);
+      }
+      return c.id + ':' + st.cls + ':' + extra;
+    }).join('|');
+  }
 
+  function renderSchedule() {
     const today = new Date();
     const todayIdx = dayIndex(today);
     const nowMin = today.getHours() * 60 + today.getMinutes();
+    const sched = activeSchedule();
+    const classes = (sched && sched.classes) || [];
+    // Полная пересборка DOM только когда изменились данные, день, чётность или
+    // минутный статус пар («сейчас идёт», «через N мин»), а не каждые 30 секунд.
+    const sig = toISODate(today) + '|' + selectedDay + '|' + state.parity + '|'
+      + (sched && sched.id) + '|' + (sched && sched.name) + '|'
+      + JSON.stringify(classes) + '|' + scheduleTimeSig(todayIdx, nowMin);
+    if (sig === scheduleRenderSig) return;
+    scheduleRenderSig = sig;
+
+    renderScheduleSelect();
+    renderWeekdays();
+
     const selDate = addDays(today, selectedDay - todayIdx);
     const isToday = selectedDay === todayIdx;
 
@@ -2753,7 +2891,7 @@
     const allDayItems = classesForDay(selectedDay, false);
 
     let nextMarked = false;
-    list.innerHTML = items.map((c) => {
+    setHtml(list, items.map((c) => {
       const st = classStatus(c, isToday, nowMin);
       let chipHtml = '';
       if (st.chip) {
@@ -2790,7 +2928,7 @@
           </div>
         </div>
       </article>`;
-    }).join('');
+    }).join(''));
 
     const hasItems = items.length > 0;
     list.hidden = !hasItems;
@@ -2833,18 +2971,23 @@
     return { text: `До ${dateStr} (${diff} ${plural(diff, ['день', 'дня', 'дней'])})`, cls: '' };
   }
 
+  let debtsRenderSig = '';
   function renderDebts() {
     const today = startOfDay(new Date());
+    const todayIso = toISODate(today);
+    const sig = todayIso + '|' + JSON.stringify(state.debts);
+    if (sig === debtsRenderSig) return;
+    debtsRenderSig = sig;
     const open = state.debts.filter((d) => d.status !== 'done');
     const done = state.debts.filter((d) => d.status === 'done');
     const overdue = open.filter((d) => {
       const dt = parseISODate(d.deadline);
       return dt && dt < today;
     });
-    $('debtStats').innerHTML = `
+    setHtml($('debtStats'), `
       <div class="stat-card"><div class="stat-value">${open.length}</div><div class="stat-label">Открытых долгов</div></div>
       <div class="stat-card ${overdue.length ? 'danger' : ''}"><div class="stat-value">${overdue.length}</div><div class="stat-label">Просрочено</div></div>
-      <div class="stat-card success"><div class="stat-value">${done.length}</div><div class="stat-label">Сдано</div></div>`;
+      <div class="stat-card success"><div class="stat-value">${done.length}</div><div class="stat-label">Сдано</div></div>`);
 
     const openSorted = open.slice().sort((a, b) => {
       const ad = a.deadline || '9999-99-99', bd = b.deadline || '9999-99-99';
@@ -2856,9 +2999,9 @@
     const empty = $('debtEmpty');
     list.hidden = sorted.length === 0;
     empty.hidden = sorted.length > 0;
-    if (!sorted.length) { list.innerHTML = ''; return; }
+    if (!sorted.length) { setHtml(list, ''); return; }
 
-    list.innerHTML = sorted.map((d) => {
+    setHtml(list, sorted.map((d) => {
       const info = deadlineInfo(d.deadline, d.status);
       const done = d.status === 'done';
       const meta = [];
@@ -2882,7 +3025,7 @@
           <button type="button" class="icon-btn sm danger" data-action="delete-debt" data-id="${esc(d.id)}" aria-label="Удалить долг" title="Удалить">🗑</button>
         </div>
       </article>`;
-    }).join('');
+    }).join(''));
   }
 
   // ---------------- Рендер: преподаватели ----------------
@@ -2891,11 +3034,17 @@
     renderTeachersList();
   }
 
+  let teachersRenderSig = '';
   function renderTeachersList() {
     const list = $('teacherList');
     const empty = $('teacherEmpty');
-    const queryRaw = ($('teacherSearch').value || '').trim();
+    const searchEl = $('teacherSearch');
+    const queryRaw = ((searchEl && searchEl.value) || '').trim();
     const query = queryRaw.toLowerCase();
+    const todayIso = toISODate(new Date());
+    const sig = todayIso + '|' + query + '|' + JSON.stringify(state.teachers);
+    if (sig === teachersRenderSig) return;
+    teachersRenderSig = sig;
 
     const teachers = state.teachers.slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     const filtered = teachers.filter((t) => {
@@ -2905,7 +3054,7 @@
 
     if (!filtered.length) {
       list.hidden = true;
-      list.innerHTML = '';
+      setHtml(list, '');
       empty.hidden = false;
       const h3 = empty.querySelector('h3');
       const p = empty.querySelector('p');
@@ -2924,9 +3073,8 @@
 
     empty.hidden = true;
     list.hidden = false;
-    const todayIso = toISODate(new Date());
 
-    list.innerHTML = filtered.map((t) => {
+    setHtml(list, filtered.map((t) => {
       const initials = t.name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join('') || '👤';
       const tel = String(t.phone || '').replace(/[^\d+]/g, '');
       const presence = (t.presence || []).slice().sort((a, b) => a.date.localeCompare(b.date));
@@ -2951,13 +3099,19 @@
           </div>
         </div>
       </article>`;
-    }).join('');
+    }).join(''));
   }
 
+  let teacherDatalistSig = '';
   function renderTeacherDatalist() {
-    $('teacherNames').innerHTML = state.teachers
+    const box = $('teacherNames');
+    if (!box) return;
+    const sig = JSON.stringify(state.teachers.map((t) => t.name));
+    if (sig === teacherDatalistSig) return;
+    teacherDatalistSig = sig;
+    setHtml(box, state.teachers
       .slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'))
-      .map((t) => `<option value="${esc(t.name)}"></option>`).join('');
+      .map((t) => `<option value="${esc(t.name)}"></option>`).join(''));
   }
 
   function applyUiScale() {
@@ -2975,15 +3129,40 @@
     if (range && String(range.value) !== String(scale)) range.value = String(scale);
   }
 
+  // Каждый раздел перерисовывается только когда он видим (или когда его данные
+  // изменились): при запуске не тратим время на скрытые «Долги», «Преподаватели»,
+  // «Новости» и «Карту». При переключении вкладки dirty-флаг вызывает отложенный рендер.
+  const tabDirty = { schedule: true, debts: true, teachers: true, news: true, map: true };
+  function renderTab(tab) {
+    if (tab === 'schedule') {
+      renderSchedule();
+    } else if (tab === 'debts') {
+      renderDebts();
+    } else if (tab === 'teachers') {
+      renderTeachersList();
+      renderTeacherDatalist();
+    } else if (tab === 'news') {
+      renderNews();
+      updateNewsBadge();
+    } else if (tab === 'map') {
+      renderFriendsMap();
+    }
+    tabDirty[tab] = false;
+  }
+  function markAllTabsDirty() {
+    tabDirty.schedule = true;
+    tabDirty.debts = true;
+    tabDirty.teachers = true;
+    tabDirty.news = true;
+    tabDirty.map = true;
+  }
   function renderAll() {
     applyUiScale();
     updateHeader();
-    renderSchedule();
-    renderDebts();
-    renderTeachersList();
     renderTeacherDatalist();
-    renderNews();
     updateNewsBadge();
+    markAllTabsDirty();
+    renderTab(currentTab);
   }
 
   // ---------------- Диалог: пара ----------------
@@ -3221,7 +3400,16 @@
 
   $('addTeacherBtn').addEventListener('click', () => openTeacherDialog(null));
   $('addTeacherEmptyBtn').addEventListener('click', () => openTeacherDialog(null));
-  $('teacherSearch').addEventListener('input', renderTeachersList);
+  // Поиск перерисовывает список не чаще одного раза за кадр — ввод не «подвисает».
+  let teacherSearchPending = false;
+  function scheduleTeacherListRender() {
+    if (teacherSearchPending) return;
+    teacherSearchPending = true;
+    const run = () => { teacherSearchPending = false; renderTeachersList(); };
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run);
+    else run();
+  }
+  $('teacherSearch').addEventListener('input', scheduleTeacherListRender);
   $('teacherList').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-action]');
     if (!btn) return;
@@ -4825,10 +5013,11 @@
 
   // ---------------- Настройки уведомлений ----------------
   function renderDayChips(container, days) {
+    if (!container) return;
     const set = new Set(days || []);
-    container.innerHTML = DAY_SHORT.map((d, i) =>
+    setHtml(container, DAY_SHORT.map((d, i) =>
       `<label class="day-chip"><input type="checkbox" value="${i}"${set.has(i) ? ' checked' : ''}><span>${d}</span></label>`
-    ).join('');
+    ).join(''));
   }
   function getCheckedDays(container) {
     return [...container.querySelectorAll('input[type="checkbox"]:checked')]
@@ -5769,6 +5958,9 @@
   function checkReminders() {
     const n = state.notifications;
     if (!n || !n.enabled) return;
+    // В фоне напоминаниями занимается AlarmManager (APK) / системные уведомления,
+    // а веб-странице незачем каждые 15 секунд будить таймер и геолокацию.
+    if (document.visibilityState && document.visibilityState !== 'visible') return;
     maybeRefreshGeo();
     const geoOk = geoAllowsReminder();
     const now = new Date();
@@ -6179,16 +6371,25 @@
     if (mapOpenFromUrl()) switchTab('map');
     window.addEventListener('hashchange', handleShareHash);
 
-    // обновление статусов «сейчас/далее» и смена дня
+    // Обновление статусов «сейчас/далее» и смена дня. В скрытой вкладке не
+    // работаем; на видимой перерисовываем только изменившееся (см. scheduleRenderSig).
     setInterval(() => {
-      const today = toISODate(new Date());
+      if (document.visibilityState && document.visibilityState !== 'visible') return;
+      const now = new Date();
+      const today = toISODate(now);
       if (today !== lastToday) {
         lastToday = today;
-        selectedDay = dayIndex(new Date());
+        selectedDay = dayIndex(now);
+        tabDirty.schedule = true;
+        tabDirty.debts = true;
+        tabDirty.teachers = true;
       }
       updateHeader();
-      if (currentTab === 'schedule') renderSchedule();
-      else if (currentTab === 'map' && typeof renderFriendsMap === 'function') renderFriendsMap();
+      if (currentTab === 'schedule' || currentTab === 'debts' || currentTab === 'teachers') {
+        if (currentTab === 'schedule' || tabDirty[currentTab]) renderTab(currentTab);
+      } else if (currentTab === 'map' && typeof renderFriendsMap === 'function') {
+        renderFriendsMap();
+      }
     }, 30000);
 
     // проверка напоминаний
@@ -6209,6 +6410,18 @@
         syncNativeReminders(false);
         scheduleNetPublish();
         loadAppUpdateInfo(false);
+        // Сразу догоняем статусы пар/заголовок и карту после возврата в приложение,
+        // не дожидаясь 15–30-секундных таймеров.
+        if (lastToday !== toISODate(new Date())) {
+          lastToday = toISODate(new Date());
+          selectedDay = dayIndex(new Date());
+          markAllTabsDirty();
+        }
+        updateHeader();
+        if (typeof tabDirty === 'object') {
+          if (currentTab === 'schedule' || tabDirty[currentTab]) renderTab(currentTab);
+          if (currentTab === 'map' && typeof renderFriendsMap === 'function') renderFriendsMap();
+        }
       }
     });
   }

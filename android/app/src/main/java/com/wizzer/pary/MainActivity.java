@@ -59,6 +59,11 @@ public class MainActivity extends Activity {
         NotificationHelper.ensureChannel(this);
 
         webView = new WebView(this);
+        // Фон WebView совпадает с фоном страницы в текущей теме: при запуске и
+        // перерисовке нет белой вспышки, а прокрутка идёт по уже готовому слою.
+        boolean launchNight = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        webView.setBackgroundColor(Color.parseColor(launchNight ? "#0e1118" : "#f3f5fb"));
         FrameLayout root = new FrameLayout(this);
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -87,6 +92,10 @@ public class MainActivity extends Activity {
             settings.setSafeBrowsingEnabled(true);
         }
         settings.setGeolocationEnabled(true);
+        // Плавная прокрутка: WebView заранее растеризует содержимое в offscreen-буфер.
+        if (Build.VERSION.SDK_INT >= 23) {
+            settings.setOffscreenPreRaster(true);
+        }
 
         webView.addJavascriptInterface(new NativeBridge(), "ParyNative");
         // В прежних версиях WebView мог запомнить отказ в геолокации ещё до выдачи

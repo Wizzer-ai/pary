@@ -81,6 +81,7 @@ body {
 h1, h2, h3, p { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; }
+button, a, label, select { touch-action: manipulation; }
 [hidden] { display: none !important; }
 
 .sr-only {
@@ -115,9 +116,9 @@ button { -webkit-tap-highlight-color: transparent; }
   justify-content: space-between;
   gap: 12px;
   padding: calc(14px + env(safe-area-inset-top)) 16px 12px;
-  background: color-mix(in srgb, var(--bg) 88%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  /* Без backdrop-filter: размытие под липкой шапкой пересчитывается на каждом кадре
+     прокрутки и заметно нагружает WebView. Непрозрачный фон рисуется без затрат. */
+  background: var(--bg);
 }
 .topbar-title {
   flex: 1 1 auto;
@@ -360,8 +361,8 @@ main { padding: 0 16px; }
 .pill-muted { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); }
 
 /* Мигающая метка «только нечётная неделя» */
-.pill-blink { animation: oddBlink 1.05s ease-in-out infinite; }
-.class-card.is-odd::before { animation: oddStripeBlink 1.05s ease-in-out infinite; }
+.pill-blink { animation: oddBlink 1.05s ease-in-out infinite; will-change: opacity; }
+.class-card.is-odd::before { animation: oddStripeBlink 1.05s ease-in-out infinite; will-change: opacity; }
 @keyframes oddBlink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.28; }
@@ -634,10 +635,9 @@ main { padding: 0 16px; }
   grid-template-columns: repeat(4, 1fr);
   gap: 4px;
   padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  /* Непрозрачный фон вместо blur — нижняя панель не тормозит прокрутку списков. */
+  background: var(--surface);
   border-top: 1px solid var(--border);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   z-index: 30;
 }
 .nav-btn {
@@ -725,8 +725,7 @@ dialog.sheet {
 }
 dialog.sheet[open] { display: flex; flex-direction: column; }
 dialog.sheet::backdrop {
-  background: rgba(10, 14, 25, 0.55);
-  backdrop-filter: blur(2px);
+  background: rgba(10, 14, 25, 0.62);
 }
 dialog.sheet-wide { width: min(96vw, 640px); }
 .sheet form { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -969,7 +968,7 @@ dialog.sheet-wide { width: min(96vw, 640px); }
   overflow: visible;
 }
 .qr-zoom[open] { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.qr-zoom::backdrop { background: rgba(8, 10, 20, 0.78); backdrop-filter: blur(4px); }
+.qr-zoom::backdrop { background: rgba(8, 10, 20, 0.82); }
 .qr-zoom .icon-btn {
   position: absolute; top: 8px; right: 8px;
   width: 34px; height: 34px; font-size: 14px;
@@ -1567,4 +1566,15 @@ dialog.sheet-wide { width: min(96vw, 640px); }
   .friends-map .leaflet-tile-pane { filter: brightness(0.82) contrast(1.05) saturate(0.9); }
   .friends-map-city-tip { color: #e2e8f0; text-shadow: 0 1px 0 rgba(0, 0, 0, 0.8), 0 0 4px rgba(0, 0, 0, 0.8); }
   .friends-map-popup a { color: var(--primary); }
+}
+
+/* Плавность и доступность: при системном «уменьшить движение» отключаем
+   все анимации и переходы, чтобы интерфейс переключался мгновенно. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }
